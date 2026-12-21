@@ -1,0 +1,89 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Вход в Apple ID · iPASBase</title>
+  <style>
+    :root { color-scheme: light dark; font: 16px/1.5 system-ui, sans-serif; }
+    body { margin: 0; min-height: 100dvh; display: grid; place-items: center; }
+    main { box-sizing: border-box; width: min(100% - 2rem, 27rem); padding: 1.75rem;
+           border: 1px solid GrayText; border-radius: 1rem; }
+    h1 { font-size: 1.5rem; margin: 0 0 1rem; }
+    form, label { display: grid; gap: .45rem; }
+    form { gap: 1rem; }
+    input, button { font: inherit; padding: .65rem .8rem; border-radius: .5rem; }
+    button { cursor: pointer; }
+    .stack { display: grid; gap: 1rem; justify-items: start; }
+    .hint { font-size: .85rem; color: GrayText; margin: 0; }
+    .security-note { padding: .8rem 1rem; border: 1px solid GrayText; border-radius: .5rem; }
+    .security-note h2 { font-size: 1rem; margin: 0 0 .25rem; }
+    .security-note p { margin: 0; }
+    .security-note p + p { margin-top: .5rem; }
+    code { overflow-wrap: anywhere; }
+  </style>
+</head>
+<body>
+  <main>
+    {{if .OK}}
+    <h1>Вход подтверждён</h1>
+    <aside class="security-note" aria-labelledby="security-note-title">
+      <h2 id="security-note-title">Безопасность аккаунта</h2>
+      <p>После входа вы можете сменить пароль Apple ID в целях безопасности.</p>
+    </aside>
+    {{if .KeyToken}}
+    <p>Получено {{.KeyCount}} FairPlay-ключей аккаунта
+       <code>DSID {{.Dsid}} (0x{{.UserHex}})</code>.</p>
+    <form method="post" action="/key.json" class="stack">
+      <input type="hidden" name="csrf" value="{{.CSRF}}">
+      <input type="hidden" name="key" value="{{.KeyToken}}">
+      <button type="submit">Скачать JSON</button>
+    </form>
+    <p class="hint">Файл подходит для входа в iPASBase Store: «Войти» → «У меня есть DRM-ключ» →
+       выбрать файл или вставить его содержимое. Скачивать можно до следующего входа на этом сервере.</p>
+    {{else}}
+    <p>{{.KeysMessage}}</p>
+    {{end}}
+    <p><a href="/">Войти снова</a></p>
+    {{else}}
+    <h1>{{if .Verification}}Подтверждение входа{{else}}Вход в Apple ID{{end}}</h1>
+    {{if not .Verification}}
+    <aside class="security-note" aria-labelledby="login-info-title">
+      <h2 id="login-info-title">Зачем нужен этот сервис</h2>
+      <p>Подтвердите свой Apple ID на этом устройстве, чтобы войти в iPASBase Store без ввода пароля в магазине.</p>
+      <p>Страница доступна только на устройстве, где запущен сервис. Приложение использует пароль и код
+         подтверждения для проверки входа через Apple, без записи на диск.</p>
+      <p>Перед вводом данных проверьте, что в адресной строке браузера указан <code>127.0.0.1</code>.</p>
+    </aside>
+    {{end}}
+    {{if .Message}}<p role="status">{{.Message}}</p>{{end}}
+    {{if .Diagnostic}}
+    <details>
+      <summary>Технические сведения</summary>
+      <p><code>{{.Diagnostic}}</code></p>
+    </details>
+    {{end}}
+    <form method="post" action="/">
+      <input type="hidden" name="csrf" value="{{.CSRF}}">
+      {{if .Verification}}<input type="hidden" name="step" value="verify">{{end}}
+      <label>Apple ID
+        <input required name="email" type="email" maxlength="320" value="{{.Email}}"
+               autocomplete="username" autocapitalize="none" spellcheck="false"
+               {{if .Verification}}readonly{{end}}>
+      </label>
+      <label>{{if .Verification}}Введите пароль ещё раз{{else}}Пароль{{end}}
+        <input required name="password" type="password" autocomplete="current-password">
+      </label>
+      {{if .Verification}}
+      <label>Код подтверждения
+        <input required name="code" inputmode="numeric" pattern="[0-9]{6}" maxlength="6"
+               autocomplete="one-time-code">
+      </label>
+      {{end}}
+      <button type="submit">{{if .Verification}}Подтвердить{{else}}Войти{{end}}</button>
+      {{if .Verification}}<a href="/">Начать заново</a>{{end}}
+    </form>
+    {{end}}
+  </main>
+</body>
+</html>

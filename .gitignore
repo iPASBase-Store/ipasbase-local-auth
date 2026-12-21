@@ -1,0 +1,9 @@
+/ipasbase-local-auth
+/ipasbase-local-auth.exe
+/ipasbase-local-auth-ish
+/build/
+/dist/
+*.zip
+*.tar.gz
+*.test
+.DS_Store
