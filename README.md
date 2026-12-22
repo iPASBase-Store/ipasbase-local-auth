@@ -12,7 +12,7 @@
 u=https://raw.githubusercontent.com/iPASBase-Store/ipasbase-local-auth/main/install/unix.sh; (curl -fsSL $u || wget -qO- $u) | sh
 ```
 
-На iSH сначала установите curl: `apk add curl`.
+`curl` ставить не нужно: если его нет, установщик сам возьмёт встроенный в iSH `wget`.
 
 **Windows (PowerShell):**
 
@@ -47,8 +47,7 @@ ipasbase-local-auth
 Всё на iPhone/iPad. Установка и запуск выполняются прямо в iSH — компьютер не нужен:
 
 ```sh
-apk add curl
-u=https://raw.githubusercontent.com/iPASBase-Store/ipasbase-local-auth/main/install/unix.sh; curl -fsSL $u | sh
+u=https://raw.githubusercontent.com/iPASBase-Store/ipasbase-local-auth/main/install/unix.sh; (curl -fsSL $u || wget -qO- $u) | sh
 ~/.local/bin/ipasbase-local-auth
 ```
 

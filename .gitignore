@@ -3,6 +3,7 @@
 /ipasbase-local-auth-ish
 /build/
 /dist/
+/bin/
 *.zip
 *.tar.gz
 *.test

@@ -90,12 +90,19 @@ main() {
   case "$archive" in
     *[!0-9A-Za-z._-]*) fail "Unexpected archive name: $archive" ;;
   esac
-  [ -n "$tag" ] || tag=${archive%-"$target".tar.gz}
+  # The archive name carries the version, while the git tag is whatever the
+  # release was cut from, so the download keeps using the base above.
+  label=${tag:-${archive#ipasbase-local-auth-}}
+  label=${label%-"$target".tar.gz}
 
   if [ "$updating" = true ]; then action=Updating; else action=Installing; fi
-  say "$action $tag ($target)"
-  download "$releases_url/download/$tag/$archive" "$tmp_dir/$archive" ||
+  say "$action $label ($target)"
+  download "$release/$archive" "$tmp_dir/$archive" || {
+    if [ "$downloader" = wget ] && [ "$target" = ios-ish ]; then
+      printf '%s\n' 'BusyBox wget on iSH can fail on the release redirect; run "apk add curl" and try again.' >&2
+    fi
     fail "Could not download $archive"
+  }
   say 'Verifying checksum...'
   actual=$(sha256 "$tmp_dir/$archive") || fail 'sha256sum or shasum failed'
   [ "${actual%% *}" = "$expected" ] || fail 'Checksum mismatch; the existing installation was not changed'

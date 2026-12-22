@@ -26,7 +26,8 @@
     $Target = 'windows-amd64'
     $VersionPattern = 'v[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z]+(?:[.-][0-9A-Za-z]+)*)?'
     $ReleasesUrl = if ($env:IPASBASE_LOCAL_AUTH_RELEASES_URL) { $env:IPASBASE_LOCAL_AUTH_RELEASES_URL } else { "https://github.com/$Repo/releases" }
-    $SumsUrl = if ($Tag) { "$ReleasesUrl/download/$Tag/SHA256SUMS" } else { "$ReleasesUrl/latest/download/SHA256SUMS" }
+    $SumsBase = if ($Tag) { "$ReleasesUrl/download/$Tag" } else { "$ReleasesUrl/latest/download" }
+    $SumsUrl = "$SumsBase/SHA256SUMS"
 
     $TmpDir = Join-Path ([IO.Path]::GetTempPath()) ("$Name-install-" + [guid]::NewGuid().ToString('N'))
     $Staged = Join-Path $AppDir ("$Name-install-" + [guid]::NewGuid().ToString('N') + '.tmp')
@@ -44,7 +45,7 @@
         Write-Host "$Action $ReleaseTag ($Target)"
 
         $Zip = Join-Path $TmpDir $Archive
-        Invoke-WebRequest -UseBasicParsing -Uri "$ReleasesUrl/download/$ReleaseTag/$Archive" -OutFile $Zip
+        Invoke-WebRequest -UseBasicParsing -Uri "$SumsBase/$Archive" -OutFile $Zip
         if ((Get-FileHash -LiteralPath $Zip -Algorithm SHA256).Hash -ne $Entry.Groups['Hash'].Value) {
             throw 'Checksum mismatch; the existing installation was not changed'
         }
