@@ -83,6 +83,11 @@ func NewLoginError(stage string, err error) *LoginError {
 			result.Reason = "password_rejected"
 		case stage == "verification" && errors.Is(err, grandslam.ErrVerificationCodeRejected):
 			result.Reason = "verification_code_rejected"
+		// Apple puts its own 433 into hsc when the account needs a provisioning or
+		// verification step (same family as ec -29002 above); the password itself
+		// was not rejected, so this is not an unexpected protocol answer.
+		case status.ServerStatus == midServiceProvisioningStatus && (stage == "grandslam" || stage == "verification"):
+			result.Reason = "device_verification_required"
 		default:
 			result.Reason = "unrecognized_result"
 		}

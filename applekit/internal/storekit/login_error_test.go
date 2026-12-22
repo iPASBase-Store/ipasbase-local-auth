@@ -63,6 +63,30 @@ func TestModernLoginDiagnosticsPreserveServerResults(t *testing.T) {
 	}
 }
 
+func TestLoginErrorReportsProvisioningStatusAsVerificationRequired(t *testing.T) {
+	// hsc=433 can arrive without device material; it must not be reported as an
+	// unexpected protocol answer, while known credential codes keep priority.
+	for _, tc := range []struct {
+		stage string
+		code  int64
+		want  string
+	}{
+		{"grandslam", -29_004, "device_verification_required"},
+		{"verification", -29_004, "device_verification_required"},
+		{"grandslam", -99_999, "device_verification_required"},
+		{"grandslam", -20_101, "account_credentials_rejected"},
+		{"grandslam", -22_406, "password_rejected"},
+		{"verification", -21_669, "verification_code_rejected"},
+		{"idms_provisioning", -29_004, "device_provisioning_rejected"},
+	} {
+		status := &grandslam.StatusError{HttpStatus: 200, Status: grandslam.Status{Code: tc.code, ServerStatus: 433}}
+		got := NewLoginError(tc.stage, status)
+		if got.Reason != tc.want || got.Message != "hsc_433" {
+			t.Fatalf("stage %s ec %d hsc 433: reason=%s message=%s, want %s", tc.stage, tc.code, got.Reason, got.Message, tc.want)
+		}
+	}
+}
+
 func TestLoginRejectionsDistinguishPasswordCodeDeviceAndUnknown(t *testing.T) {
 	for _, tc := range []struct {
 		stage     string
