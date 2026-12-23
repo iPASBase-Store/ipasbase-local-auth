@@ -15,7 +15,7 @@ func TestPlatformCatalogAndCompatibility(t *testing.T) {
 		}
 		seen[model.Id] = true
 	}
-	for _, id := range []string{"MacBookPro15,1", "MacBookPro16,4", "MacBookAir9,1", "Mac17,3", "Mac17,5", "Mac17,9"} {
+	for _, id := range []string{"MacBookPro15,1", "MacBookPro16,4", "MacBookAir9,1", "Mac17,3", "Mac17,5", "Mac17,9", "Mac18,1", "Mac17,10", "Mac17,13"} {
 		if !seen[id] {
 			t.Fatal("supported notebook missing", id)
 		}
@@ -36,6 +36,8 @@ func TestPlatformCatalogAndCompatibility(t *testing.T) {
 	}{
 		{"MacBookAir9,1", "15.7", true}, {"MacBookAir9,1", "26.5", false},
 		{"Mac17,3", "15.7", false}, {"Mac17,3", "26.5", true},
+		{"Mac18,1", "26.7.5", false}, {"Mac18,1", "27.3.1", true},
+		{"Mac17,11", "26.7.5", false}, {"Mac17,11", "27.3.1", true},
 		{"MacBookPro16,4", "27.2", false}, {"MacBookPro18,1", "27.2", true},
 		{"MacBookPro18,1\r\nInjected: true", "26.5", false},
 		{"MacBookPro18,1", "99.9", false},
@@ -46,9 +48,43 @@ func TestPlatformCatalogAndCompatibility(t *testing.T) {
 			t.Fatal("wrong compatibility decision", tc)
 		}
 	}
+	wantDarwin := map[string]string{
+		"27.3.1": "27.3.0",
+		"27.2":   "27.2.0",
+		"27.0.1": "27.0.0",
+		"26.5":   "25.5.0",
+		"15.8.5": "24.6.0",
+	}
+	for _, v := range versions {
+		if v.Darwin == "" {
+			t.Fatalf("version %s has empty Darwin", v.Version)
+		}
+		if want, ok := wantDarwin[v.Version]; ok {
+			if v.Darwin != want {
+				t.Fatalf("version %s has Darwin %q, want %q", v.Version, v.Darwin, want)
+			}
+			delete(wantDarwin, v.Version)
+		}
+		d := DefDeviceSettings()
+		d.Model, d.OsVersion = "MacBookPro18,1", v.Version
+		p, err := d.platform()
+		if err != nil {
+			t.Fatalf("platform(%s): %v", v.Version, err)
+		}
+		if err := p.Validate(); err != nil {
+			t.Fatalf("platform(%s).Validate(): %v", v.Version, err)
+		}
+		if p.Darwin != v.Darwin || p.DarwinVersion() != v.Darwin {
+			t.Fatalf("platform(%s) Darwin = %q / DarwinVersion = %q, want %q", v.Version, p.Darwin, p.DarwinVersion(), v.Darwin)
+		}
+	}
+	if len(wantDarwin) != 0 {
+		t.Fatalf("missing regression macOS versions: %v", wantDarwin)
+	}
 	models[0].Name = "changed"
 	versions[0].Build = "changed"
-	if strings.Contains(DeviceModels()[0].Name, "changed") || MacOsVersions()[0].Build == "changed" {
+	versions[0].Darwin = "changed"
+	if strings.Contains(DeviceModels()[0].Name, "changed") || MacOsVersions()[0].Build == "changed" || MacOsVersions()[0].Darwin == "changed" {
 		t.Fatal("caller mutated shared catalog")
 	}
 }

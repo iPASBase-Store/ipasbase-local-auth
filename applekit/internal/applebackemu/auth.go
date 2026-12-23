@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"compress/gzip"
 	"encoding/base64"
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"reflect"
@@ -119,6 +120,39 @@ type TrustedDeviceOptions struct {
 	Adsid, Idms, Code string
 }
 
+type PhoneOptions struct {
+	Device            AuthDevice
+	Adsid, Idms, Code string
+	PhoneId           int
+}
+
+func factorHeaders(device AuthDevice, adsid, idms, accept, contentType string) http.Header {
+	header := authHeaders(device)
+	header.Set("Accept", accept)
+	if contentType != "" {
+		header.Set("Content-Type", contentType)
+	}
+	header.Set("X-Apple-Identity-Token", base64.StdEncoding.EncodeToString([]byte(adsid+":"+idms)))
+	for _, name := range []string{"X-Apple-I-Client-Time", "X-Apple-Locale", "X-Apple-I-TimeZone"} {
+		if value, ok := device.ClientData[name].(string); ok {
+			header.Set(name, value)
+		}
+	}
+	return header
+}
+
+func validateFactorInputs(adsid, idms, code string) error {
+	if adsid == "" || idms == "" || len(code) != 6 {
+		return fmt.Errorf("applebackemu: identity and six-digit code required")
+	}
+	for _, c := range code {
+		if c < '0' || c > '9' {
+			return fmt.Errorf("applebackemu: invalid verification code")
+		}
+	}
+	return nil
+}
+
 // TrustedDeviceDelivery builds only the delivery stage for focused tests.
 func TrustedDeviceDelivery(options TrustedDeviceOptions) (Step, error) {
 	steps, err := TrustedDevice(options)
@@ -142,22 +176,10 @@ func TrustedDeviceVerification(options TrustedDeviceOptions) (Step, error) {
 // TrustedDevice checks code delivery and cookie-bound confirmation.
 // Each step's response can be overridden.
 func TrustedDevice(options TrustedDeviceOptions) ([]Step, error) {
-	if options.Adsid == "" || options.Idms == "" || len(options.Code) != 6 {
-		return nil, fmt.Errorf("applebackemu: identity and six-digit code required")
+	if err := validateFactorInputs(options.Adsid, options.Idms, options.Code); err != nil {
+		return nil, err
 	}
-	for _, c := range options.Code {
-		if c < '0' || c > '9' {
-			return nil, fmt.Errorf("applebackemu: invalid verification code")
-		}
-	}
-	header := authHeaders(options.Device)
-	header.Set("Accept", "text/x-xml-plist")
-	header.Set("X-Apple-Identity-Token", base64.StdEncoding.EncodeToString([]byte(options.Adsid+":"+options.Idms)))
-	for _, name := range []string{"X-Apple-I-Client-Time", "X-Apple-Locale", "X-Apple-I-TimeZone"} {
-		if value, ok := options.Device.ClientData[name].(string); ok {
-			header.Set(name, value)
-		}
-	}
+	header := factorHeaders(options.Device, options.Adsid, options.Idms, "text/x-xml-plist", "")
 	deliveryHeader, verifyHeader := header.Clone(), header.Clone()
 	deliveryHeader["Security-Code"] = nil
 	verifyHeader.Set("Security-Code", options.Code)
@@ -173,6 +195,88 @@ func TrustedDevice(options TrustedDeviceOptions) ([]Step, error) {
 		{Name: "verify trusted-device code", Method: "GET", Url: "https://gsa.apple.com/grandslam/GsService2/validate", Header: verifyHeader, Body: []byte{}, Response: confirmation,
 			Check: func(request Request) error { return requireCookie(request, "synthetic-factor", "pending") }},
 	}, nil
+}
+
+// PhoneDelivery builds only the SMS delivery stage for focused tests.
+func PhoneDelivery(options PhoneOptions) (Step, error) {
+	steps, err := phoneVerification(options, true)
+	if err != nil {
+		return Step{}, err
+	}
+	return steps[0], nil
+}
+
+// PhoneCodeVerification checks SMS code confirmation without requiring a delivery cookie.
+func PhoneCodeVerification(options PhoneOptions) (Step, error) {
+	steps, err := phoneVerification(options, false)
+	if err != nil {
+		return Step{}, err
+	}
+	return steps[1], nil
+}
+
+// PhoneVerification checks SMS code delivery and cookie-bound confirmation.
+func PhoneVerification(options PhoneOptions) ([]Step, error) {
+	return phoneVerification(options, true)
+}
+
+func phoneVerification(options PhoneOptions, withCookie bool) ([]Step, error) {
+	if err := validateFactorInputs(options.Adsid, options.Idms, options.Code); err != nil {
+		return nil, err
+	}
+	phoneId := options.PhoneId
+	if phoneId <= 0 {
+		phoneId = 1
+	}
+	header := factorHeaders(options.Device, options.Adsid, options.Idms, "application/json", "application/json")
+	wantDelivery := map[string]any{
+		"phoneNumber": map[string]any{"id": float64(phoneId)},
+		"mode":        "sms",
+	}
+	wantVerify := map[string]any{
+		"securityCode": map[string]any{"code": options.Code},
+		"phoneNumber":  map[string]any{"id": float64(phoneId)},
+		"mode":         "sms",
+	}
+	return []Step{
+		{
+			Name: "request sms code", Method: "PUT", Url: "https://gsa.apple.com/auth/verify/phone",
+			Header: header.Clone(),
+			Response: Response{
+				Header: http.Header{"Content-Type": {"application/json"}, "Set-Cookie": {"synthetic-factor=pending; Path=/; Secure"}},
+				Body:   []byte(`{}`),
+			},
+			Check: func(request Request) error { return requireJson(request, wantDelivery) },
+		},
+		{
+			Name: "verify sms code", Method: "POST", Url: "https://gsa.apple.com/auth/verify/phone/securitycode",
+			Header: header.Clone(),
+			Response: Response{
+				Header: http.Header{"Content-Type": {"application/json"}, "Set-Cookie": {"synthetic-factor=verified; Path=/; Secure"}},
+				Body:   []byte(`{}`),
+			},
+			Check: func(request Request) error {
+				if err := requireJson(request, wantVerify); err != nil {
+					return err
+				}
+				if withCookie {
+					return requireCookie(request, "synthetic-factor", "pending")
+				}
+				return nil
+			},
+		},
+	}, nil
+}
+
+func requireJson(request Request, want map[string]any) error {
+	var got map[string]any
+	if err := json.Unmarshal(request.Body, &got); err != nil {
+		return fmt.Errorf("invalid JSON request body: %w", err)
+	}
+	if !reflect.DeepEqual(got, want) {
+		return fmt.Errorf("JSON request body mismatch")
+	}
+	return nil
 }
 
 func requireCookie(request Request, name, value string) error {

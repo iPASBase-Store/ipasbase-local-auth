@@ -77,22 +77,32 @@ type StatusError struct {
 }
 
 var (
-	ErrCredentialsRejected      = errors.New("Apple rejected the credentials")
-	ErrPasswordRejected         = errors.New("Apple rejected the password")
-	ErrVerificationCodeRejected = errors.New("Apple rejected the verification code")
+	ErrCredentialsRejected         = errors.New("Apple rejected the credentials")
+	ErrPasswordRejected            = errors.New("Apple rejected the password")
+	ErrVerificationCodeRejected    = errors.New("Apple rejected the verification code")
+	ErrVerificationCodeUnavailable = errors.New("Apple cannot send a verification code right now")
 )
 
 func (e *StatusError) Is(target error) bool {
-	if e.DeviceData != "" || e.ServerStatus == 434 {
+	if e.DeviceData != "" || e.ServerStatus == 434 || e.ServerStatus == 433 {
 		return false
 	}
 	return target == ErrPasswordRejected && e.Code == -22_406 ||
 		target == ErrCredentialsRejected && (e.Code == -22_406 || e.Code == -20_970 || e.Code == -20_101) ||
-		target == ErrVerificationCodeRejected && e.Code == -21_669
+		target == ErrVerificationCodeRejected && e.Code == -21_669 ||
+		target == ErrVerificationCodeUnavailable && e.Code == -28_248
 }
 
 func (e *StatusError) Error() string {
 	return fmt.Sprintf("GrandSlam returned result (HTTP %d, ec=%d, hsc=%d)", e.HttpStatus, e.Code, e.ServerStatus)
+}
+
+func (e *StatusError) Diagnostic() string {
+	text := fmt.Sprintf("grandslam_status status=%d ec=%d hsc=%d", e.HttpStatus, e.Code, e.ServerStatus)
+	if au := httpx.SafeToken(e.Auth, 48); au != "" {
+		text += " au=" + au
+	}
+	return text
 }
 
 type HttpError = httpx.HttpError
@@ -156,7 +166,14 @@ func (s Service) exchange(ctx context.Context, username string, cpd map[string]a
 	if s.Http == nil || s.Http.Jar == nil || len(username) == 0 || len(username) > maxUsernameLength {
 		return nil, Status{}, errors.New("grandslam: shared HTTP client, cookie jar and username required")
 	}
-	reqCtx := httpx.WithProfile(ctx, httpx.AuthKit)
+	op := "grandslam"
+	switch parameters["o"] {
+	case "init":
+		op = "grandslam_init"
+	case "complete":
+		op = "grandslam_complete"
+	}
+	reqCtx := httpx.WithOperation(httpx.WithProfile(ctx, httpx.AuthKit), op)
 	headers, err := s.headers(reqCtx, cpd)
 	if err != nil {
 		return nil, Status{}, err
@@ -248,7 +265,7 @@ func decodeResponse(raw []byte) (map[string]any, Status, error) {
 	}
 	var envelope struct{ Response map[string]any }
 	if _, err := plistutil.Unmarshal(raw, &envelope); err != nil {
-		return nil, Status{}, errors.New("grandslam: invalid response plist")
+		return nil, Status{}, &httpx.DiagnosticError{Message: "grandslam: invalid response plist", Detail: fmt.Sprintf("invalid_body body=%s bytes=%d", httpx.BodyFormat(raw), len(raw))}
 	}
 	wire, _ := envelope.Response["Status"].(map[string]any)
 	status, err := ParseStatus(wire)
@@ -314,5 +331,6 @@ func (s Service) authenticateWithClient(ctx context.Context, username string, cl
 	if err != nil {
 		return SessionData{}, err
 	}
+	result.Auth = completed.Status.Auth
 	return result, nil
 }

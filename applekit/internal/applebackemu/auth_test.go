@@ -147,3 +147,19 @@ func TestServerNegotiationAgainstIndependentVector(t *testing.T) {
 	}
 	t.Fatal("missing independent oracle")
 }
+
+func TestServerSrpPadsShortClientPublic(t *testing.T) {
+	paddedA := make([]byte, 256)
+	paddedA[255] = 2
+	salt := bytes.Repeat([]byte{0x42}, 16)
+	s, err := newServerSrp("alice@example.test", "correct horse battery staple", paddedA, salt, "s2k", 1_000)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(s.public) != 256 {
+		t.Fatalf("server public length %d != 256", len(s.public))
+	}
+	if !bytes.Equal(s.serverProof, digest(paddedA, s.proof, s.key)) {
+		t.Fatal("server proof did not hash 256-byte padded A")
+	}
+}

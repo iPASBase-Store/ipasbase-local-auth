@@ -130,6 +130,17 @@ func (a *Authenticator) Device() (DeviceProfile, error) {
 	return a.profile(), nil
 }
 
+// Record returns the current persisted installation record, including any
+// provisioning state committed during authentication.
+func (a *Authenticator) Record() (DeviceRecord, error) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if err := a.loadState(); err != nil {
+		return DeviceRecord{}, err
+	}
+	return a.state.record(), nil
+}
+
 // SetDeviceSettings replaces the identity when the model changes.
 // The caller owns invalidation of sessions using the previous identity.
 func (a *Authenticator) SetDeviceSettings(d DeviceSettings) (DeviceProfile, error) {
@@ -163,6 +174,21 @@ func (a *Authenticator) ResetDevice() (DeviceProfile, error) {
 		return DeviceProfile{}, err
 	}
 	return a.storeDeviceSettings(DefDeviceSettings(), true)
+}
+
+// GenerateDevice replaces the saved identity and selects a random compatible
+// model and operating-system version from the bundled device catalog.
+func (a *Authenticator) GenerateDevice() (DeviceProfile, error) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if err := a.loadState(); err != nil {
+		return DeviceProfile{}, err
+	}
+	settings, err := initialDeviceSettings(DeviceSettings{Language: DefLanguage, Locale: DefLocale, TimeZone: DefTimeZone, ComplianceId: DefComplianceId})
+	if err != nil {
+		return DeviceProfile{}, err
+	}
+	return a.storeDeviceSettings(settings, true)
 }
 
 // Called with a.mu held; publish memory only after the atomic save succeeds.
@@ -205,4 +231,27 @@ func (c *Client) SetDeviceSettings(settings DeviceSettings) error {
 	}
 	platform, _ := settings.platform()
 	return c.s.SetMetadata(platform, settings.Language, utcOffset(settings.TimeZone, time.Now()))
+}
+
+// NewDeviceRecord creates a fresh device identity with random compatible hardware defaults.
+func NewDeviceRecord() (DeviceRecord, error) {
+	settings, err := initialDeviceSettings(DeviceSettings{Language: DefLanguage, Locale: DefLocale, TimeZone: DefTimeZone, ComplianceId: DefComplianceId})
+	if err != nil {
+		return DeviceRecord{}, err
+	}
+	s, err := newInstallation()
+	if err != nil {
+		return DeviceRecord{}, err
+	}
+	s.Settings = &settings
+	return s.record(), nil
+}
+
+// DeviceProfileOf builds a display profile from a stored DeviceRecord without touching any store.
+func DeviceProfileOf(d DeviceRecord) DeviceProfile {
+	settings := d.Settings.withPlatformDefaults()
+	s := &installation{Version: 1, Uuid: d.Uuid, LocalUser: d.LocalUser, IdmsGeneration: d.IdmsGeneration, Idms: d.Idms, Routing: d.Routing, Amd: d.Amd, Storefront: d.Storefront, Settings: &settings}
+	opts := AuthenticatorOptions{}
+	opts.applySettings(settings)
+	return (&Authenticator{options: opts, state: s}).profile()
 }

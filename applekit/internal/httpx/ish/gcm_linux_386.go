@@ -9,6 +9,10 @@ import (
 	"sync"
 )
 
+const (
+	minParallelCipherBytes = 4_096
+)
+
 // ishGhash tables are indexed only by public ciphertext/AAD bytes.
 // Secret accumulated hashes use fixed-size multiplication without table lookups.
 type ishGhash struct {
@@ -164,6 +168,15 @@ func (p *ishGcm) openIsh(out, nonce, sealed, aad []byte) bool {
 	subtle.XORBytes(digest[:], digest[:], mask[:])
 	if subtle.ConstantTimeCompare(digest[:], tag) != 1 {
 		return false
+	}
+	if len(ct) < minParallelCipherBytes || len(p.pool.queues) == 0 {
+		if len(ct) > 0 {
+			var ctr [16]byte
+			copy(ctr[:], nonce)
+			binary.BigEndian.PutUint32(ctr[12:], 2)
+			counterCryptIsh(p.key, out[:len(ct)], ct, &ctr)
+		}
+		return true
 	}
 	r := p.pool.records.Get().(*ishRecord)
 	r.g = p.key

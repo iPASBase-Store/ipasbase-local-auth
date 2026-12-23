@@ -20,6 +20,7 @@ import (
 	"github.com/hyperion-cs/appleseum/applekit/internal/bundle"
 	"github.com/hyperion-cs/appleseum/applekit/internal/plistutil"
 	"github.com/hyperion-cs/appleseum/applekit/internal/zipnorm"
+	"github.com/klauspost/compress/flate"
 )
 
 const (
@@ -52,6 +53,15 @@ const (
 	uncompressedSinfPathSuffix = ".sinf"
 	syntheticSinfOwnerName     = "Appleseum"
 )
+
+func openZipReader(path string) (*zip.ReadCloser, error) {
+	archive, err := zip.OpenReader(path)
+	if err != nil {
+		return nil, err
+	}
+	archive.RegisterDecompressor(zip.Deflate, flate.NewReader)
+	return archive, nil
+}
 
 // MetadataPrivacy classifies account traces inside iTunesMetadata.plist.
 type MetadataPrivacy string
@@ -122,6 +132,7 @@ type SinfDetails struct {
 // Details holds the complete read-only inspection result of an IPA archive.
 type Details struct {
 	Metadata                 Metadata
+	Platforms                []string
 	ItemId                   int64
 	ItemName                 string
 	ArtistName               string
@@ -136,10 +147,41 @@ type Details struct {
 	ManifestSinfPaths        []string
 	ManifestReplicationCount int
 	NeedsZipNormalization    bool
+	NeedsTvosMetadataFix     bool
 	Sinfs                    []SinfDetails
 
 	appPrefix string
 	mainProbe *machoVerifyProbe
+}
+
+func cloneBoolPtr(p *bool) *bool {
+	if p == nil {
+		return nil
+	}
+	v := *p
+	return &v
+}
+
+// Clone returns a deep copy of d suitable for caching without retaining unexported Mach-O probe buffers.
+func (d Details) Clone() Details {
+	d.Platforms = slices.Clone(d.Platforms)
+	d.ManifestSinfPaths = slices.Clone(d.ManifestSinfPaths)
+	if len(d.Sinfs) > 0 {
+		sinfs := make([]SinfDetails, len(d.Sinfs))
+		for i, item := range d.Sinfs {
+			item.Righ = slices.Clone(item.Righ)
+			item.Raw = bytes.Clone(item.Raw)
+			item.ItemMatch = cloneBoolPtr(item.ItemMatch)
+			item.VendorMatch = cloneBoolPtr(item.VendorMatch)
+			sinfs[i] = item
+		}
+		d.Sinfs = sinfs
+	} else {
+		d.Sinfs = nil
+	}
+	d.appPrefix = ""
+	d.mainProbe = nil
+	return d
 }
 
 // DeveloperUrl returns the public App Store developer page URL when artistId is positive.
@@ -153,6 +195,24 @@ func DeveloperUrl(artistId int64) string {
 // ArtistUrl returns the public App Store developer page URL when ArtistId is present.
 func (d Details) ArtistUrl() string {
 	return DeveloperUrl(d.ArtistId)
+}
+
+// RefreshExpiry recomputes time-dependent expiry flags against now.
+func (d *Details) RefreshExpiry(now time.Time) {
+	if d == nil {
+		return
+	}
+	utc := now.UTC()
+	if d.CodeSign.CertExpiresAt != "" {
+		if exp, err := time.Parse(time.RFC3339, d.CodeSign.CertExpiresAt); err == nil {
+			d.CodeSign.CertExpired = exp.Before(utc)
+		}
+	}
+	if d.CodeSign.ProfileExpiresAt != "" {
+		if exp, err := time.Parse(time.RFC3339, d.CodeSign.ProfileExpiresAt); err == nil {
+			d.CodeSign.ProfileExpired = exp.Before(utc)
+		}
+	}
 }
 
 // InspectDetails reads app metadata, executable code signature, iTunes metadata privacy,
@@ -170,7 +230,7 @@ func inspectDetailsAt(ipaPath string, roots *x509.CertPool, now time.Time) (Deta
 	details.MetadataPrivacy = MetadataAbsent
 	details.PortableManifest = PortableAbsent
 
-	archive, err := zip.OpenReader(ipaPath)
+	archive, err := openZipReader(ipaPath)
 	if err != nil {
 		return details, err
 	}
@@ -218,14 +278,9 @@ func inspectDetailsAt(ipaPath string, roots *x509.CertPool, now time.Time) (Deta
 	profilePath := appPrefix + "embedded.mobileprovision"
 	scManifestPath := appPrefix + "SC_Info/Manifest.plist"
 	var execFile *zip.File
-	var maxDataOffset int64 = -1
-	var maxOffsetFile *zip.File
+	var hasWatchApp bool
 
 	for _, f := range archive.File {
-		if off, offErr := f.DataOffset(); offErr == nil && off > maxDataOffset {
-			maxDataOffset = off
-			maxOffsetFile = f
-		}
 		switch {
 		case f.Name == execPath:
 			execFile = f
@@ -240,10 +295,13 @@ func inspectDetailsAt(ipaPath string, roots *x509.CertPool, now time.Time) (Deta
 			itunesMetaFile = f
 		case f.Name == PortableManifestFilename:
 			portableFile = f
+		case bundle.IsWatchAppInfo(f.Name, appPrefix):
+			hasWatchApp = true
 		case isSinfEntry(f):
 			sinfFiles = append(sinfFiles, f)
 		}
 	}
+	details.Platforms = bundle.MergePlatforms(info.Platforms, hasWatchApp)
 
 	if execFile == nil {
 		return details, errors.New("main app executable not found")
@@ -294,11 +352,14 @@ func inspectDetailsAt(ipaPath string, roots *x509.CertPool, now time.Time) (Deta
 			details.ItemName = metaInfo.itemName
 			details.ArtistName = metaInfo.artistName
 			details.ArtistId = metaInfo.artistId
+			details.NeedsTvosMetadataFix = bundle.IsTvos(details.Platforms) && metaInfo.hasSupportedDeviceIds
 		}
 	}
 
 	if portableFile != nil {
-		details.PortableManifestAtTail = maxOffsetFile == portableFile
+		if atTail, tailErr := isTailZipEntry(ipaPath, PortableManifestFilename); tailErr == nil {
+			details.PortableManifestAtTail = atTail
+		}
 		rawPortable, err := readZipBytes(portableFile, maxPortableManifestBytes)
 		if err != nil {
 			details.PortableManifest = PortableInvalid
@@ -419,14 +480,15 @@ func readZipBytes(f *zip.File, limit int64) ([]byte, error) {
 }
 
 type itunesMetadataInfo struct {
-	privacy     MetadataPrivacy
-	itemId      int64
-	itemName    string
-	vendorId    int64
-	artistId    int64
-	artistName  string
-	accountHint string
-	versionId   string
+	privacy               MetadataPrivacy
+	itemId                int64
+	itemName              string
+	vendorId              int64
+	artistId              int64
+	artistName            string
+	accountHint           string
+	versionId             string
+	hasSupportedDeviceIds bool
 }
 
 func inspectItunesMetadata(raw []byte) itunesMetadataInfo {
@@ -434,13 +496,15 @@ func inspectItunesMetadata(raw []byte) itunesMetadataInfo {
 	if _, err := plistutil.Unmarshal(raw, &fields); err != nil {
 		return itunesMetadataInfo{privacy: MetadataAccount}
 	}
+	_, hasDevIds := fields[bundle.TvosIncompatibleMetadataKey]
 	info := itunesMetadataInfo{
-		privacy:     MetadataCatalog,
-		itemId:      plistInt64(fields["itemId"]),
-		vendorId:    plistInt64(fields["vendorId"]),
-		artistId:    plistInt64(fields["artistId"]),
-		accountHint: extractMetadataAccountHint(fields),
-		versionId:   bundle.FormatPositiveNumber(fields["softwareVersionExternalIdentifier"]),
+		privacy:               MetadataCatalog,
+		itemId:                plistInt64(fields["itemId"]),
+		vendorId:              plistInt64(fields["vendorId"]),
+		artistId:              plistInt64(fields["artistId"]),
+		accountHint:           extractMetadataAccountHint(fields),
+		versionId:             bundle.FormatPositiveNumber(fields["softwareVersionExternalIdentifier"]),
+		hasSupportedDeviceIds: hasDevIds,
 	}
 	if name, ok := fields["itemName"].(string); ok {
 		info.itemName = strings.TrimSpace(name)

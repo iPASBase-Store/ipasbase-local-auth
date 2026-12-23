@@ -1,6 +1,7 @@
 package httpx
 
 import (
+	"bytes"
 	"compress/gzip"
 	"compress/zlib"
 	"errors"
@@ -132,3 +133,58 @@ func (r *boundedResponseReader) Read(p []byte) (int, error) {
 type HttpError struct{ StatusCode int }
 
 func (e *HttpError) Error() string { return fmt.Sprintf("Apple returned HTTP %d", e.StatusCode) }
+
+func (e *HttpError) Diagnostic() string { return fmt.Sprintf("http status=%d", e.StatusCode) }
+
+// DiagnosticError attaches an allowlisted diagnostic string to an error.
+type DiagnosticError struct {
+	Message string
+	Detail  string
+	Err     error
+}
+
+func (e *DiagnosticError) Error() string      { return e.Message }
+func (e *DiagnosticError) Unwrap() error      { return e.Err }
+func (e *DiagnosticError) Diagnostic() string { return e.Detail }
+
+// BodyFormat returns a coarse, content-free label for an Apple response body.
+func BodyFormat(raw []byte) string {
+	trimmed := bytes.TrimSpace(raw)
+	if len(trimmed) == 0 {
+		return "empty"
+	}
+	if bytes.HasPrefix(trimmed, []byte("bplist")) {
+		return "bplist"
+	}
+	if trimmed[0] == '{' || trimmed[0] == '[' {
+		return "json"
+	}
+	head := trimmed[:min(len(trimmed), 512)]
+	lower := bytes.ToLower(head)
+	if bytes.HasPrefix(lower, []byte("<!doctype html")) || bytes.HasPrefix(lower, []byte("<html")) {
+		return "html"
+	}
+	if bytes.Contains(lower, []byte("<plist")) {
+		return "plist"
+	}
+	if bytes.HasPrefix(lower, []byte("<?xml")) {
+		return "xml"
+	}
+	return "other"
+}
+
+// SafeToken accepts only short ASCII protocol tokens ([A-Za-z0-9_.-]).
+func SafeToken(value string, maxLen int) string {
+	trimmed := strings.TrimSpace(value)
+	if len(trimmed) == 0 || len(trimmed) > maxLen {
+		return ""
+	}
+	for i := 0; i < len(trimmed); i++ {
+		c := trimmed[i]
+		ok := c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '_' || c == '.' || c == '-'
+		if !ok {
+			return ""
+		}
+	}
+	return trimmed
+}

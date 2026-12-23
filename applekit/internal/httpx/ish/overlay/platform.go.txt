@@ -50,7 +50,7 @@ func seal(out []byte, g *GCM, nonce, plaintext, data []byte) {
 }
 
 func open(out []byte, g *GCM, nonce, ciphertext, data []byte) error {
-	if g.ish == nil || len(ciphertext) < 4096 || len(ciphertext) > 16401 || len(data) > 32 {
+	if g.ish == nil || len(ciphertext) < 64 || len(ciphertext) > 16401 || len(data) > 32 {
 		return openGeneric(out, g, nonce, ciphertext, data)
 	}
 	g.ish.once.Do(func() {

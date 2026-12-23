@@ -58,10 +58,12 @@ func (s *Session) resolveDownload(ctx context.Context, appId int64, kb, external
 	if item != nil {
 		return item, nil
 	}
-	if msg := asString(data["customerMessage"]); msg != "" {
-		return nil, fmt.Errorf("download failed: %s", msg)
+	return nil, &DownloadResponseError{
+		Status:          status,
+		FailureType:     numToString(data["failureType"]),
+		CustomerMessage: asString(data["customerMessage"]),
+		Reason:          "missing_song_list",
 	}
-	return nil, fmt.Errorf("download failed (no songList, HTTP %d, failureType %v)", status, data["failureType"])
 }
 
 func (s *Session) probeIosDownload(ctx context.Context, appId int64, kb string) (isIos, definitive bool, err error) {
@@ -85,24 +87,52 @@ func (s *Session) probeIosDownload(ctx context.Context, appId int64, kb string) 
 	return false, false, nil
 }
 
+func hasMacDpInfo(item map[string]any) bool {
+	sinfs, _ := item["sinfs"].([]any)
+	for _, entry := range sinfs {
+		m, _ := entry.(map[string]any)
+		switch v := m["dpInfo"].(type) {
+		case []byte:
+			if len(v) > 0 {
+				return true
+			}
+		case string:
+			if v != "" {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 func isIosDownloadItem(item map[string]any) bool {
+	if hasMacDpInfo(item) {
+		return false
+	}
 	meta, _ := item["metadata"].(map[string]any)
 	if meta == nil {
 		return false
 	}
-	platform := asString(meta["software-platform"])
-	productType := asString(meta["product-type"])
-	kind := asString(meta["kind"])
-	if platform != "" && platform != "ios" {
+	if strings.EqualFold(asString(meta["fileExtension"]), ".pkg") || strings.HasSuffix(strings.ToLower(asString(item["URL"])), ".pkg") {
 		return false
 	}
-	if productType != "" && productType != "ios-app" {
+	platform := strings.ToLower(asString(meta["software-platform"]))
+	productType := strings.ToLower(asString(meta["product-type"]))
+	kind := strings.ToLower(asString(meta["kind"]))
+	switch platform {
+	case "", "ios", "ipados", "tvos", "appletvos", "watchos", "visionos", "xros":
+	default:
+		return false
+	}
+	switch productType {
+	case "", "ios-app", "tvos-app", "watchos-app", "visionos-app":
+	default:
 		return false
 	}
 	if kind != "" && kind != "software" {
 		return false
 	}
-	return platform == "ios" || productType == "ios-app" || kind == "software"
+	return platform != "" || productType != "" || kind == "software"
 }
 
 func (s *Session) volumeStoreDownload(ctx context.Context, appId int64, kb, externalVersionId string, authed bool) (map[string]any, int, error) {
@@ -130,7 +160,7 @@ func (s *Session) volumeStoreDownload(ctx context.Context, appId int64, kb, exte
 	if err != nil {
 		return nil, 0, err
 	}
-	reqCtx := httpx.WithPlatform(httpx.WithProfile(ctx, httpx.Configurator), s.Platform())
+	reqCtx := httpx.WithOperation(httpx.WithPlatform(httpx.WithProfile(ctx, httpx.Configurator), s.Platform()), "download_ticket")
 	for attempt := 0; attempt < 6; attempt++ {
 		req, err := http.NewRequestWithContext(reqCtx, http.MethodPost, endpoint.String(), bytes.NewReader(body))
 		if err != nil {
@@ -184,7 +214,7 @@ func (s *Session) volumeStoreDownload(ctx context.Context, appId int64, kb, exte
 			return nil, resp.StatusCode, s.rejected("download", resp.StatusCode)
 		}
 		if decodeErr != nil {
-			return nil, resp.StatusCode, &DownloadResponseError{Status: resp.StatusCode, Reason: "invalid_response"}
+			return nil, resp.StatusCode, &DownloadResponseError{Status: resp.StatusCode, Reason: "invalid_response", BodyFormat: httpx.BodyFormat(raw), BodyBytes: len(raw)}
 		}
 		if resp.StatusCode == http.StatusOK && servedItem(data, false) != nil {
 			s.authenticated()
@@ -198,10 +228,35 @@ func (s *Session) volumeStoreDownload(ctx context.Context, appId int64, kb, exte
 type DownloadResponseError struct {
 	Status                                          int
 	AmdAction, FailureType, CustomerMessage, Reason string
+	BodyFormat                                      string
+	BodyBytes                                       int
 }
 
 func (e *DownloadResponseError) Error() string {
 	return fmt.Sprintf("download HTTP=%d AMD=%q failureType=%q reason=%s message=%q", e.Status, e.AmdAction, e.FailureType, e.Reason, e.CustomerMessage)
+}
+
+func (e *DownloadResponseError) Diagnostic() string {
+	text := "download_response"
+	if e.Status > 0 {
+		text += fmt.Sprintf(" status=%d", e.Status)
+	}
+	if e.Reason != "" {
+		text += " reason=" + e.Reason
+	}
+	if ft := httpx.SafeToken(e.FailureType, 32); ft != "" {
+		text += " failure=" + ft
+	}
+	if amd := httpx.SafeToken(e.AmdAction, 32); amd != "" {
+		text += " amd=" + amd
+	}
+	if e.BodyFormat != "" {
+		text += fmt.Sprintf(" body=%s bytes=%d", e.BodyFormat, e.BodyBytes)
+	}
+	if e.CustomerMessage != "" {
+		text += " has_msg=true"
+	}
+	return text
 }
 
 func servedItem(data map[string]any, needSinfs bool) map[string]any {

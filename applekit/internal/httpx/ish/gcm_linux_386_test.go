@@ -6,10 +6,18 @@ import (
 	"bytes"
 	"crypto/aes"
 	"crypto/cipher"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/tls"
+	"crypto/x509"
 	"encoding/binary"
+	"math/big"
+	"net"
 	"os"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/hyperion-cs/appleseum/applekit/internal/env"
 	"golang.org/x/sys/cpu"
@@ -27,7 +35,7 @@ func TestIshGcm(t *testing.T) {
 		}
 		block, _ := aes.NewCipher(key)
 		g, _ := cipher.NewGCM(block)
-		for _, length := range []int{0, 1, 15, 16, 17, 4_095, 4_096, 4_097, 8_191, 16_384, 16_385, 16_386} {
+		for _, length := range []int{0, 1, 15, 16, 17, 48, 63, 64, 65, 512, 1_360, 2_048, 4_095, 4_096, 4_097, 8_191, 16_384, 16_385, 16_386} {
 			for _, a := range []int{0, 5, 13, 16, 17, 32, 33} {
 				input := make([]byte, length)
 				aad := make([]byte, a)
@@ -69,31 +77,33 @@ func TestIshGcm(t *testing.T) {
 			}
 		}
 	}
-	block, _ := aes.NewCipher(make([]byte, 32))
-	g, _ := cipher.NewGCM(block)
-	input := make([]byte, 16_385)
-	for i := range input {
-		input[i] = next()
-	}
-	aad := []byte{23, 3, 3, 64, 17}
-	var nonce [12]byte
-	binary.BigEndian.PutUint64(nonce[4:], 123)
-	sealed := g.Seal(nil, nonce[:], input, aad)
-	var wg sync.WaitGroup
-	for i := 0; i < 8; i++ {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			for j := 0; j < 32; j++ {
-				output, err := g.Open(nil, nonce[:], sealed, aad)
-				if err != nil || !bytes.Equal(output, input) {
-					t.Errorf("concurrent Open: %v", err)
-					return
+	for _, keySize := range []int{16, 32} {
+		block, _ := aes.NewCipher(make([]byte, keySize))
+		g, _ := cipher.NewGCM(block)
+		input := make([]byte, 16_385)
+		for i := range input {
+			input[i] = next()
+		}
+		aad := []byte{23, 3, 3, 64, 17}
+		var nonce [12]byte
+		binary.BigEndian.PutUint64(nonce[4:], 123)
+		sealed := g.Seal(nil, nonce[:], input, aad)
+		var wg sync.WaitGroup
+		for i := 0; i < 8; i++ {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				for j := 0; j < 32; j++ {
+					output, err := g.Open(nil, nonce[:], sealed, aad)
+					if err != nil || !bytes.Equal(output, input) {
+						t.Errorf("concurrent Open keySize=%d: %v", keySize, err)
+						return
+					}
 				}
-			}
-		}()
+			}()
+		}
+		wg.Wait()
 	}
-	wg.Wait()
 }
 
 func TestIshGhash(t *testing.T) {
@@ -184,6 +194,62 @@ func TestIshOverlap(t *testing.T) {
 	mustPanic(func() { g.Open(sealed[1:1], nonce, sealed, nil) })
 	mustPanic(func() { g.Open(sealed[:0], nonce, sealed, sealed[:5]) })
 	mustPanic(func() { g.Open(nil, nonce[:8], sealed, nil) })
+	small := g.Seal(nil, nonce, make([]byte, 512), nil)
+	mustPanic(func() { g.Open(small[1:1], nonce, small, nil) })
+}
+
+func TestIshTls13PrefersAesGcm(t *testing.T) {
+	priv, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tmpl := &x509.Certificate{
+		SerialNumber: big.NewInt(1),
+		DNSNames:     []string{"ish.local"},
+		NotBefore:    time.Now().Add(-time.Hour),
+		NotAfter:     time.Now().Add(time.Hour),
+	}
+	der, err := x509.CreateCertificate(rand.Reader, tmpl, tmpl, &priv.PublicKey, priv)
+	if err != nil {
+		t.Fatal(err)
+	}
+	leaf, err := x509.ParseCertificate(der)
+	if err != nil {
+		t.Fatal(err)
+	}
+	roots := x509.NewCertPool()
+	roots.AddCert(leaf)
+	cert := tls.Certificate{Certificate: [][]byte{der}, PrivateKey: priv}
+
+	cConn, sConn := net.Pipe()
+	defer cConn.Close()
+	defer sConn.Close()
+
+	srvErr := make(chan error, 1)
+	go func() {
+		srv := tls.Server(sConn, &tls.Config{
+			Certificates: []tls.Certificate{cert},
+			MinVersion:   tls.VersionTLS13,
+			MaxVersion:   tls.VersionTLS13,
+		})
+		srvErr <- srv.Handshake()
+	}()
+
+	cli := tls.Client(cConn, &tls.Config{
+		ServerName: "ish.local",
+		RootCAs:    roots,
+		MinVersion: tls.VersionTLS13,
+		MaxVersion: tls.VersionTLS13,
+	})
+	if err := cli.Handshake(); err != nil {
+		t.Fatalf("client handshake: %v", err)
+	}
+	if err := <-srvErr; err != nil {
+		t.Fatalf("server handshake: %v", err)
+	}
+	if got := cli.ConnectionState().CipherSuite; got != tls.TLS_AES_128_GCM_SHA256 {
+		t.Fatalf("CipherSuite = 0x%04x, want TLS_AES_128_GCM_SHA256 (0x%04x)", got, tls.TLS_AES_128_GCM_SHA256)
+	}
 }
 
 func TestIshMultiply(t *testing.T) {

@@ -1,5 +1,40 @@
 [
   {
+    "id": "Mac18,1",
+    "name": "MacBook Pro (14″, M6, 2026)",
+    "year": 2026,
+    "minOS": 27,
+    "maxOS": 27
+  },
+  {
+    "id": "Mac17,11",
+    "name": "MacBook Pro (14″ PROLED XDR, M5 Pro or M5 Max, 2026)",
+    "year": 2026,
+    "minOS": 27,
+    "maxOS": 27
+  },
+  {
+    "id": "Mac17,13",
+    "name": "MacBook Pro (14″ PROLED XDR, M5 Pro or M5 Max, 2026)",
+    "year": 2026,
+    "minOS": 27,
+    "maxOS": 27
+  },
+  {
+    "id": "Mac17,10",
+    "name": "MacBook Pro (16″ PROLED XDR, M5 Pro or M5 Max, 2026)",
+    "year": 2026,
+    "minOS": 27,
+    "maxOS": 27
+  },
+  {
+    "id": "Mac17,12",
+    "name": "MacBook Pro (16″ PROLED XDR, M5 Pro or M5 Max, 2026)",
+    "year": 2026,
+    "minOS": 27,
+    "maxOS": 27
+  },
+  {
     "id": "Mac17,7",
     "name": "MacBook Pro (14″, M5 Pro or M5 Max, 2026)",
     "year": 2026,

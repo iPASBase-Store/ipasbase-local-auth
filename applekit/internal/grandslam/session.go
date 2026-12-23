@@ -26,6 +26,8 @@ type SessionData struct {
 	DirectoryServicesId string                  `plist:"DsPrsId"`
 	Idms                string                  `plist:"GsIdmsToken"`
 	Tokens              map[string]ServiceToken `plist:"t"`
+	Auth                string                  `plist:"-"`
+	PhoneId             int                     `plist:"-"`
 }
 
 // PasswordEquivalentToken returns the token verbatim; it may be absent before 2FA.

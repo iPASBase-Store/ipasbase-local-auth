@@ -18,6 +18,7 @@ import (
 	"math/big"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 	"time"
 
@@ -1572,6 +1573,106 @@ func TestCodeSignDetailsInstallability(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			if got := tc.cs.Installability(); got != tc.want {
 				t.Fatalf("Installability() = %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestInspectDetailsDetectsPlatformsAndCompanionWatchApp(t *testing.T) {
+	macho := testThinMacho(0, testCodeDirectory("com.example.plat", "TEAM", false), nil)
+
+	tvPath := filepath.Join(t.TempDir(), "tv.ipa")
+	writeFixtureZip(t, tvPath, map[string][]byte{
+		"Payload/TVApp.app/Info.plist": []byte(`<plist><dict><key>CFBundleIdentifier</key><string>com.example.tv</string><key>CFBundleVersion</key><string>1</string><key>CFBundleExecutable</key><string>TVApp</string><key>CFBundleSupportedPlatforms</key><array><string>AppleTVOS</string></array><key>UIDeviceFamily</key><array><integer>3</integer></array></dict></plist>`),
+		"Payload/TVApp.app/TVApp":      macho,
+	})
+	tvDetails, err := InspectDetails(tvPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(tvDetails.Platforms) != 1 || tvDetails.Platforms[0] != "tvOS" {
+		t.Fatalf("got tvOS platforms %v, want [tvOS]", tvDetails.Platforms)
+	}
+
+	watchCompanionPath := filepath.Join(t.TempDir(), "companion.ipa")
+	writeFixtureZip(t, watchCompanionPath, map[string][]byte{
+		"Payload/Main.app/Info.plist":                       []byte(`<plist><dict><key>CFBundleIdentifier</key><string>com.example.main</string><key>CFBundleVersion</key><string>1</string><key>CFBundleExecutable</key><string>Main</string><key>CFBundleSupportedPlatforms</key><array><string>iPhoneOS</string></array><key>UIDeviceFamily</key><array><integer>1</integer><integer>2</integer></array></dict></plist>`),
+		"Payload/Main.app/Main":                             macho,
+		"Payload/Main.app/Watch/Companion.app/Info.plist":   []byte(`<plist><dict><key>CFBundleIdentifier</key><string>com.example.main.watch</string></dict></plist>`),
+	})
+	companionDetails, err := InspectDetails(watchCompanionPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"iOS", "iPadOS", "watchOS"}
+	if !slices.Equal(companionDetails.Platforms, want) {
+		t.Fatalf("got companion platforms %v, want %v", companionDetails.Platforms, want)
+	}
+}
+
+func TestInspectDetailsRecognizesTvosAndXrosAppStoreCerts(t *testing.T) {
+	rootKey, rootCert := testCaCert(t, "Test Apple Root CA")
+	interKey, interCert := testIntermediateCert(t, "Apple Worldwide Developer Relations Certification Authority", rootKey, rootCert)
+	pool := x509.NewCertPool()
+	pool.AddCert(rootCert)
+
+	for _, tc := range []struct {
+		name string
+		cn   string
+		oids []asn1.ObjectIdentifier
+		want CodeSignStatus
+		inst CodeSignInstallability
+	}{
+		{
+			name: "tvos_store_oid_and_cn",
+			cn:   "Apple TVOS Application Signing",
+			oids: []asn1.ObjectIdentifier{oidAppleTvosStoreCert},
+			want: CodeSignAppleAppStore,
+			inst: CodeSignInstallOk,
+		},
+		{
+			name: "xros_store_oid_and_cn",
+			cn:   "Apple XROS Application Signing",
+			oids: []asn1.ObjectIdentifier{oidAppleXrosStoreCert},
+			want: CodeSignAppleAppStore,
+			inst: CodeSignInstallOk,
+		},
+		{
+			name: "dev_distribution_oid",
+			cn:   "Apple Distribution: Example Org",
+			oids: []asn1.ObjectIdentifier{{1, 2, 840, 113_635, 100, 6, 1, 4}},
+			want: CodeSignAppleDeveloper,
+			inst: CodeSignInstallInvalid,
+		},
+		{
+			name: "dev_iphone_developer_oid",
+			cn:   "iPhone Developer: Example",
+			oids: []asn1.ObjectIdentifier{{1, 2, 840, 113_635, 100, 6, 1, 2}},
+			want: CodeSignAppleDeveloper,
+			inst: CodeSignInstallInvalid,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			leafKey, leafCert := testLeafCertWithOids(t, tc.cn, interKey, interCert, tc.oids)
+			if got := isAppStoreLeaf(leafCert); got != (tc.want == CodeSignAppleAppStore) {
+				t.Fatalf("isAppStoreLeaf(%s) = %v, want %v", tc.name, got, tc.want == CodeSignAppleAppStore)
+			}
+			cd := testCodeDirectory("com.example.cert", "TEAMCERT", false)
+			cms := testSignedDataBer(t, cd, leafKey, leafCert, interCert, false)
+			ipaPath := filepath.Join(t.TempDir(), tc.name+".ipa")
+			writeFixtureZip(t, ipaPath, map[string][]byte{
+				"Payload/App.app/Info.plist": []byte(`<plist><dict><key>CFBundleIdentifier</key><string>com.example.cert</string><key>CFBundleVersion</key><string>1</string><key>CFBundleExecutable</key><string>App</string></dict></plist>`),
+				"Payload/App.app/App":        testThinMacho(0, cd, cms),
+			})
+			details, err := inspectDetailsWithRoots(ipaPath, pool)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if details.CodeSign.Status != tc.want {
+				t.Fatalf("status = %q, want %q", details.CodeSign.Status, tc.want)
+			}
+			if got := (CodeSignDetails{Status: details.CodeSign.Status}).Installability(); got != tc.inst {
+				t.Fatalf("Installability(%s) = %q, want %q", details.CodeSign.Status, got, tc.inst)
 			}
 		})
 	}

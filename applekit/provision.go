@@ -40,11 +40,11 @@ func provisionIdmsWith(ctx context.Context, client *http.Client, s *installation
 		return nil
 	}
 
-	exchange := func(method, endpoint string, parameters map[string]any) (map[string]any, error) {
-		return midServiceExchange(ctx, client, s, options, at, method, endpoint, parameters, false)
+	exchange := func(op, method, endpoint string, parameters map[string]any) (map[string]any, error) {
+		return midServiceExchange(ctx, client, s, options, at, op, method, endpoint, parameters, false)
 	}
 
-	lookup, err := exchange(http.MethodGet, "https://gsa.apple.com/grandslam/GsService2/lookup", nil)
+	lookup, err := exchange("idms_lookup", http.MethodGet, "https://gsa.apple.com/grandslam/GsService2/lookup", nil)
 	if err != nil {
 		return err
 	}
@@ -55,7 +55,7 @@ func provisionIdmsWith(ctx context.Context, client *http.Client, s *installation
 
 	endpoint := func(key string) string { value, _ := urls[key].(string); return value }
 
-	start, err := exchange(http.MethodPost, endpoint("midStartProvisioning"), map[string]any{})
+	start, err := exchange("idms_provision_start", http.MethodPost, endpoint("midStartProvisioning"), map[string]any{})
 	if err != nil {
 		return err
 	}
@@ -82,7 +82,7 @@ func provisionIdmsWith(ctx context.Context, client *http.Client, s *installation
 	defer pending.Abort()
 	cpim := pending.ClientData()
 	defer clear(cpim)
-	finish, err := exchange(http.MethodPost, endpoint("midFinishProvisioning"), map[string]any{"cpim": base64.StdEncoding.EncodeToString(cpim)})
+	finish, err := exchange("idms_provision_end", http.MethodPost, endpoint("midFinishProvisioning"), map[string]any{"cpim": base64.StdEncoding.EncodeToString(cpim)})
 	if err != nil {
 		return err
 	}
@@ -122,7 +122,7 @@ func parseRouting(value any) (uint64, error) {
 	return routing, nil
 }
 
-func midServiceExchange(ctx context.Context, client *http.Client, s *installation, options AuthenticatorOptions, at time.Time, method, endpoint string, parameters map[string]any, synchronize bool) (map[string]any, error) {
+func midServiceExchange(ctx context.Context, client *http.Client, s *installation, options AuthenticatorOptions, at time.Time, op, method, endpoint string, parameters map[string]any, synchronize bool) (map[string]any, error) {
 	u, err := url.Parse(endpoint)
 	if err != nil || u.Scheme != "https" || u.Host != "gsa.apple.com" || u.User != nil || u.Fragment != "" {
 		return nil, errors.New("invalid MidService endpoint")
@@ -135,7 +135,7 @@ func midServiceExchange(ctx context.Context, client *http.Client, s *installatio
 		}
 		defer clear(body)
 	}
-	reqCtx := httpx.WithPlatform(httpx.WithProfile(ctx, httpx.AuthKit), options.platform())
+	reqCtx := httpx.WithOperation(httpx.WithPlatform(httpx.WithProfile(ctx, httpx.AuthKit), options.platform()), op)
 	req, err := http.NewRequestWithContext(reqCtx, method, endpoint, bytes.NewReader(body))
 	if err != nil {
 		return nil, err
@@ -169,7 +169,7 @@ func midServiceExchange(ctx context.Context, client *http.Client, s *installatio
 		return nil, &httpx.HttpError{StatusCode: resp.StatusCode}
 	}
 	if decodeErr != nil {
-		return nil, errors.New("invalid MidService response plist")
+		return nil, &httpx.DiagnosticError{Message: "invalid MidService response plist", Detail: fmt.Sprintf("invalid_body body=%s bytes=%d", httpx.BodyFormat(raw), len(raw))}
 	}
 	return result, nil
 }
@@ -205,7 +205,7 @@ func synchronizeIdms(ctx context.Context, client *http.Client, state *installati
 		return err
 	}
 	defer clear(srm)
-	lookup, err := midServiceExchange(ctx, client, state, options, at, http.MethodGet, "https://gsa.apple.com/grandslam/GsService2/lookup", nil, true)
+	lookup, err := midServiceExchange(ctx, client, state, options, at, "idms_lookup", http.MethodGet, "https://gsa.apple.com/grandslam/GsService2/lookup", nil, true)
 	if err != nil {
 		return err
 	}
@@ -215,7 +215,7 @@ func synchronizeIdms(ctx context.Context, client *http.Client, state *installati
 	if err != nil || u.Scheme != "https" || u.Host != "gsa.apple.com" || u.Path != "/grandslam/MidService/syncMachine" || u.User != nil || u.RawQuery != "" || u.Fragment != "" {
 		return errors.New("invalid MidService sync endpoint")
 	}
-	result, err := midServiceExchange(ctx, client, state, options, at, http.MethodPost, endpoint, map[string]any{
+	result, err := midServiceExchange(ctx, client, state, options, at, "idms_sync", http.MethodPost, endpoint, map[string]any{
 		"srm": base64.StdEncoding.EncodeToString(srm), "X-Apple-I-MD-M": base64.StdEncoding.EncodeToString(mid), "X-Apple-I-MD-RINFO": state.Routing,
 	}, true)
 	if err != nil {
@@ -224,6 +224,9 @@ func synchronizeIdms(ctx context.Context, client *http.Client, state *installati
 	response, _ := result["Response"].(map[string]any)
 	inner, _ := response["Status"].(map[string]any)
 	if ec, ok := inner["ec"]; !ok || fmt.Sprint(ec) != "0" {
+		if statusErr := midServiceStatusError(http.StatusOK, result); statusErr != nil {
+			return statusErr
+		}
 		return errors.New("MidService did not accept synchronization")
 	}
 	if value, ok := response["X-Apple-I-MD-RINFO"]; ok {

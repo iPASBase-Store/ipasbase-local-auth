@@ -85,7 +85,7 @@ func TestVersionInfoThreeRangesRegardlessOfEntryOrder(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if got != (VersionMetadata{Version: "2.4.1", Build: "81", MinimumOs: "16.2"}) || len(backend.Requests()) != 3 {
+			if got.Version != "2.4.1" || got.Build != "81" || got.MinimumOs != "16.2" || got.ReleasedAt != "" || len(got.Platforms) != 0 || len(backend.Requests()) != 3 {
 				t.Fatalf("metadata=%+v requests=%d", got, len(backend.Requests()))
 			}
 			if transferred.Load() > 3_500_000 {

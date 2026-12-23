@@ -119,7 +119,7 @@ func FetchBag(ctx context.Context, client *http.Client, metadata RequestContext)
 		"osVersion": {metadata.Platform.Defaults().Version}, "product": {actor.product}, "productVersion": {actor.version},
 		"profile": {actor.profile}, "profileVersion": {"1"}, "storefront": {metadata.Storefront},
 	}.Encode()
-	request, err := http.NewRequestWithContext(httpx.WithProfile(httpx.WithPlatform(ctx, metadata.Platform), actor.tls), http.MethodGet, endpoint.String(), nil)
+	request, err := http.NewRequestWithContext(httpx.WithOperation(httpx.WithProfile(httpx.WithPlatform(ctx, metadata.Platform), actor.tls), "bag"), http.MethodGet, endpoint.String(), nil)
 	if err != nil {
 		return nil, err
 	}

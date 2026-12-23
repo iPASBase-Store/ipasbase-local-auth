@@ -37,7 +37,16 @@ func (s *Session) financeJson(ctx context.Context, endpoint string, input, outpu
 		method = http.MethodPost
 	}
 
-	ctx = httpx.WithPlatform(httpx.WithProfile(ctx, httpx.MacAppStore), s.Platform())
+	op := operation
+	switch {
+	case operation == "purchases" && method == http.MethodGet:
+		op = "purchase_settings"
+	case operation == "purchases" && method == http.MethodPost:
+		op = "purchase_history"
+	case operation == "profile":
+		op = "account_profile"
+	}
+	ctx = httpx.WithOperation(httpx.WithPlatform(httpx.WithProfile(ctx, httpx.MacAppStore), s.Platform()), op)
 	client := httpx.NoRedirect(s.Client)
 	for attempt := 0; attempt < 6; attempt++ {
 		req, err := http.NewRequestWithContext(ctx, method, endpoint, bytes.NewReader(body))
@@ -69,10 +78,18 @@ func (s *Session) financeJson(ctx context.Context, endpoint string, input, outpu
 		}
 		if action := resp.Header.Get("X-Apple-AMD-Action"); action != "" {
 			if s.amd.Provider == nil {
-				return fmt.Errorf("%s requires AMD action %q without a controller", operation, action)
+				detail := fmt.Sprintf("finance op=%s reason=amd_no_controller status=%d", operation, resp.StatusCode)
+				if amd := httpx.SafeToken(action, 32); amd != "" {
+					detail += " amd=" + amd
+				}
+				return &httpx.DiagnosticError{Message: fmt.Sprintf("%s requires AMD action %q without a controller", operation, action), Detail: detail}
 			}
 			if attempt == 5 {
-				return fmt.Errorf("%s exceeded AMD action limit", operation)
+				detail := fmt.Sprintf("finance op=%s reason=amd_action_limit status=%d", operation, resp.StatusCode)
+				if amd := httpx.SafeToken(action, 32); amd != "" {
+					detail += " amd=" + amd
+				}
+				return &httpx.DiagnosticError{Message: fmt.Sprintf("%s exceeded AMD action limit", operation), Detail: detail}
 			}
 			handled, err := s.amd.HandleAction(ctx, s.Client, s.metadata, resp.Header, s.Account.Guid, s.now())
 			if err != nil {
@@ -88,21 +105,35 @@ func (s *Session) financeJson(ctx context.Context, endpoint string, input, outpu
 				Message string `json:"message"`
 			}
 			if json.Unmarshal(raw, &message) == nil && strings.HasPrefix(message.Message, "X-Apple-AMD-Action:") {
-				return fmt.Errorf("%s returned an AMD challenge without complete action headers", operation)
+				return &httpx.DiagnosticError{
+					Message: fmt.Sprintf("%s returned an AMD challenge without complete action headers", operation),
+					Detail:  fmt.Sprintf("finance op=%s reason=amd_incomplete status=%d", operation, resp.StatusCode),
+				}
 			}
 		}
 		if authenticationRejected(resp.StatusCode, raw) {
 			return s.rejected(operation, resp.StatusCode)
 		}
 		if resp.StatusCode != http.StatusOK {
-			return &httpx.HttpError{StatusCode: resp.StatusCode}
+			return &httpx.DiagnosticError{
+				Message: fmt.Sprintf("Apple returned HTTP %d", resp.StatusCode),
+				Detail:  fmt.Sprintf("finance op=%s reason=http status=%d body=%s bytes=%d", operation, resp.StatusCode, httpx.BodyFormat(raw), len(raw)),
+				Err:     &httpx.HttpError{StatusCode: resp.StatusCode},
+			}
 		}
 		if err = json.Unmarshal(raw, output); err != nil {
-			return fmt.Errorf("decode %s: %w", operation, err)
+			return &httpx.DiagnosticError{
+				Message: fmt.Sprintf("decode %s: %v", operation, err),
+				Detail:  fmt.Sprintf("finance op=%s reason=decode status=%d body=%s bytes=%d", operation, resp.StatusCode, httpx.BodyFormat(raw), len(raw)),
+				Err:     err,
+			}
 		}
 		return nil
 	}
-	return fmt.Errorf("%s exceeded AMD action limit", operation)
+	return &httpx.DiagnosticError{
+		Message: fmt.Sprintf("%s exceeded AMD action limit", operation),
+		Detail:  fmt.Sprintf("finance op=%s reason=amd_action_limit", operation),
+	}
 }
 
 func (s *Session) buyHost() string {
@@ -166,7 +197,10 @@ func (s *Session) AccountProfile(ctx context.Context) (AccountProfile, error) {
 		return AccountProfile{}, err
 	}
 	if len(response.Errors) > 0 || response.Data == nil || response.Data.Account == nil || response.Data.Account.AppleId == "" {
-		return AccountProfile{}, fmt.Errorf("account summary is missing or contains GraphQL errors")
+		return AccountProfile{}, &httpx.DiagnosticError{
+			Message: "account summary is missing or contains GraphQL errors",
+			Detail:  fmt.Sprintf("finance op=profile reason=graphql errors=%d", len(response.Errors)),
+		}
 	}
 	d := response.Data
 	p := AccountProfile{Nickname: d.Settings.Nickname, Balance: d.Payments.Balance,

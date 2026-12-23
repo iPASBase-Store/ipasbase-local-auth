@@ -14,6 +14,7 @@ import (
 	"github.com/hyperion-cs/appleseum/applekit/internal/fairplay/keybag"
 	"github.com/hyperion-cs/appleseum/applekit/internal/fairplay/sidb"
 	"github.com/hyperion-cs/appleseum/applekit/internal/httpx"
+	"github.com/hyperion-cs/appleseum/applekit/internal/plistutil"
 )
 
 const (
@@ -23,6 +24,8 @@ const (
 var (
 	// ErrMachineAuthorizationLimit indicates Apple rejected machine authorization because 5 devices are already authorized.
 	ErrMachineAuthorizationLimit = errors.New("maximum authorized computers reached")
+	// ErrAccountDrmKeysAbsent indicates Apple accepted machine authorization (status=0) but returned no FairPlay keybag.
+	ErrAccountDrmKeysAbsent = errors.New("machine authorization succeeded without keybag")
 )
 
 // FairPlayKey holds one FairPlay model key recovered from an account's enrolled SIDB.
@@ -96,9 +99,15 @@ func (a *Authenticator) FetchFairPlayKeys(ctx context.Context, c *Client, machin
 	defer clear(body)
 
 	var fields map[string]any
+	decodeFailed := false
 	if _, err := plist.Unmarshal(body, &fields); err != nil {
+		decodeFailed = true
 		if response.StatusCode == http.StatusOK {
-			return FairPlayAccountKeys{}, fmt.Errorf("parse machine authorization plist: %w", err)
+			return FairPlayAccountKeys{}, &httpx.DiagnosticError{
+				Message: fmt.Sprintf("parse machine authorization plist: %v", err),
+				Detail:  fmt.Sprintf("machine_auth reason=invalid_plist status=%d body=%s bytes=%d", response.StatusCode, httpx.BodyFormat(body), len(body)),
+				Err:     err,
+			}
 		}
 	} else {
 		if keybagBytes, ok := fields["keybag"].([]byte); ok {
@@ -110,12 +119,16 @@ func (a *Authenticator) FetchFairPlayKeys(ctx context.Context, c *Client, machin
 	}
 
 	if err := classifyMachineAuthorizationError(response.StatusCode, fields); err != nil {
+		var diag *httpx.DiagnosticError
+		if decodeFailed && errors.As(err, &diag) {
+			diag.Detail += fmt.Sprintf(" body=%s bytes=%d", httpx.BodyFormat(body), len(body))
+		}
 		return FairPlayAccountKeys{}, err
 	}
 
-	keybagBytes, _ := fields["keybag"].([]byte)
-	if len(keybagBytes) == 0 {
-		return FairPlayAccountKeys{}, errors.New("machine authorization succeeded without keybag")
+	keybagBytes, err := machineAuthorizationKeybag(fields)
+	if err != nil {
+		return FairPlayAccountKeys{}, err
 	}
 
 	sidbBytes, err := keybag.Import(keybagBytes, payload, hardware, dsid)
@@ -156,6 +169,20 @@ func (a *Authenticator) FetchFairPlayKeys(ctx context.Context, c *Client, machin
 	return out, nil
 }
 
+func machineAuthorizationKeybag(fields map[string]any) ([]byte, error) {
+	if keybagBytes, _ := fields["keybag"].([]byte); len(keybagBytes) > 0 {
+		return keybagBytes, nil
+	}
+	if status, ok := plistutil.Int64(fields["status"]); ok && status == 0 {
+		return nil, ErrAccountDrmKeysAbsent
+	}
+	detail := "machine_auth reason=missing_keybag"
+	if status, ok := plistutil.Int64(fields["status"]); ok {
+		detail += " failure=" + fmt.Sprint(status)
+	}
+	return nil, &httpx.DiagnosticError{Message: "machine authorization succeeded without keybag", Detail: detail}
+}
+
 func classifyMachineAuthorizationError(status int, fields map[string]any) error {
 	if status == http.StatusUnauthorized || status == http.StatusForbidden {
 		return ErrSessionExpired
@@ -178,13 +205,24 @@ func classifyMachineAuthorizationError(status int, fields map[string]any) error 
 		strings.Contains(message, "authorization limit") {
 		return ErrMachineAuthorizationLimit
 	}
+	if status == http.StatusOK && failureType == "" {
+		return nil
+	}
+	reason, msg := "failure_type", fmt.Sprintf("machine authorization failed (failureType %q)", failureType)
 	if status != http.StatusOK {
-		return fmt.Errorf("machine authorization HTTP %d (failureType %q)", status, failureType)
+		reason, msg = "http", fmt.Sprintf("machine authorization HTTP %d (failureType %q)", status, failureType)
 	}
-	if failureType != "" {
-		return fmt.Errorf("machine authorization failed (failureType %q)", failureType)
+	detail := fmt.Sprintf("machine_auth reason=%s status=%d", reason, status)
+	if ft := httpx.SafeToken(failureType, 32); ft != "" {
+		detail += " failure=" + ft
 	}
-	return nil
+	if stringValue(fields["customerMessage"]) != "" {
+		detail += " has_msg=true"
+	}
+	if _, ok := fields["dialog"].(map[string]any); ok {
+		detail += " has_dialog=true"
+	}
+	return &httpx.DiagnosticError{Message: msg, Detail: detail}
 }
 
 func stringValue(v any) string {

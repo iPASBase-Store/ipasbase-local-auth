@@ -11,6 +11,7 @@ import (
 	"encoding/json"
 	"errors"
 	"flag"
+	"fmt"
 	"html/template"
 	"log"
 	"net"
@@ -61,16 +62,28 @@ type portableKeyDocument struct {
 }
 
 type result struct {
-	CSRF, Email, Message, Diagnostic string
-	Verification, OK                 bool
-	Dsid, UserHex, KeyToken          string
-	KeysMessage                      string
-	KeyCount                         int
+	CSRF, Email, Message, Diagnostic             string
+	Verification, OK                             bool
+	Dsid, UserHex, KeyToken                      string
+	DeviceToken, DeviceId, DeviceModel, DeviceOs string
+	DeviceProfileValue, DeviceMessage            string
+	DeviceOptions                                []deviceChoice
+	KeysMessage                                  string
+	KeyCount                                     int
+}
+
+type deviceChoice struct {
+	Value, Label string
 }
 
 // keyPackage is one downloaded-ready portable key, held only in memory and only
 // until the next sign-in attempt replaces it.
 type keyPackage struct {
+	token, name string
+	body        []byte
+}
+
+type devicePackage struct {
 	token, name string
 	body        []byte
 }
@@ -81,7 +94,13 @@ type localAuth struct {
 	fetchKeys    func(context.Context, *applekit.Client) (applekit.FairPlayAccountKeys, error)
 	mu           sync.Mutex
 	store        sync.Mutex
+	deviceMu     sync.RWMutex
 	ready        *keyPackage
+	deviceReady  *devicePackage
+	device       applekit.DeviceProfile
+	deviceRecord func() (applekit.DeviceRecord, error)
+	setDevice    func(applekit.DeviceSettings) (applekit.DeviceProfile, error)
+	choices      []deviceChoice
 }
 
 func main() {
@@ -92,6 +111,7 @@ func main() {
 	}
 	port := flag.Uint("port", 5101, "local HTTP port")
 	state := flag.String("device-state", "", "path to the local Apple device registration file")
+	generateDevice := flag.Bool("generate-device", false, "replace the saved Apple device identity and exit")
 	flag.Parse()
 	if *state == "" {
 		dir, err := os.UserConfigDir()
@@ -104,6 +124,18 @@ func main() {
 		log.Fatal(err)
 	}
 	auth, err := applekit.NewAuthenticator(applekit.AuthenticatorOptions{StatePath: *state})
+	if err != nil {
+		log.Fatal(err)
+	}
+	if *generateDevice {
+		device, err := auth.GenerateDevice()
+		if err != nil {
+			log.Fatal(err)
+		}
+		log.Printf("Создано новое устройство Apple: %s (%s, macOS %s)", device.Id, device.Model, device.Settings.OsVersion)
+		return
+	}
+	device, err := auth.Device()
 	if err != nil {
 		log.Fatal(err)
 	}
@@ -121,8 +153,12 @@ func main() {
 		fetchKeys: func(ctx context.Context, client *applekit.Client) (applekit.FairPlayAccountKeys, error) {
 			return auth.FetchFairPlayKeys(ctx, client, "")
 		},
-		host: listener.Addr().String(),
-		csrf: rand.Text(),
+		host:         listener.Addr().String(),
+		csrf:         rand.Text(),
+		device:       device,
+		deviceRecord: auth.Record,
+		setDevice:    auth.SetDeviceSettings,
+		choices:      deviceChoices(),
 	}
 	server := http.Server{
 		Handler:           http.NewCrossOriginProtection().Handler(app),
@@ -158,9 +194,87 @@ func (a *localAuth) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 	case "/key.json":
 		a.download(w, r)
+	case "/device.json":
+		a.downloadDevice(w, r)
+	case "/device":
+		if r.Method != http.MethodPost {
+			w.Header().Set("Allow", "POST")
+			http.Error(w, "Метод недоступен", http.StatusMethodNotAllowed)
+			return
+		}
+		a.updateDevice(w, r)
 	default:
 		http.NotFound(w, r)
 	}
+}
+
+func deviceChoices() []deviceChoice {
+	versions := applekit.MacOsVersions()
+	choices := make([]deviceChoice, 0, len(applekit.DeviceModels()))
+	for _, model := range applekit.DeviceModels() {
+		for _, version := range versions {
+			major, _ := strconv.Atoi(strings.SplitN(version.Version, ".", 2)[0])
+			if major >= model.MinOs && major <= model.MaxOs {
+				choices = append(choices, deviceChoice{
+					Value: model.Id + "|" + version.Version,
+					Label: model.Name + " — macOS " + version.Version,
+				})
+				break
+			}
+		}
+	}
+	return choices
+}
+
+func (a *localAuth) updateDevice(w http.ResponseWriter, r *http.Request) {
+	r.Body = http.MaxBytesReader(w, r.Body, maxFormBytes)
+	if err := r.ParseForm(); err != nil {
+		http.Error(w, "Некорректная форма", http.StatusBadRequest)
+		return
+	}
+	if subtle.ConstantTimeCompare([]byte(r.PostForm.Get("csrf")), []byte(a.csrf)) != 1 {
+		http.Error(w, "Откройте страницу входа заново", http.StatusForbidden)
+		return
+	}
+	if !a.mu.TryLock() {
+		a.render(w, http.StatusConflict, result{DeviceMessage: "Дождитесь завершения текущего действия."})
+		return
+	}
+	defer a.mu.Unlock()
+	if a.setDevice == nil {
+		a.render(w, http.StatusInternalServerError, result{DeviceMessage: "Настройки устройства недоступны."})
+		return
+	}
+	selected := r.PostForm.Get("profile")
+	var choice deviceChoice
+	for _, candidate := range a.choices {
+		if candidate.Value == selected {
+			choice = candidate
+			break
+		}
+	}
+	current := a.currentDevice()
+	if choice.Value == "" && selected == current.Model+"|"+current.Settings.OsVersion {
+		choice = deviceChoice{Value: selected}
+	}
+	if choice.Value == "" {
+		a.render(w, http.StatusBadRequest, result{DeviceMessage: "Выберите профиль из списка."})
+		return
+	}
+	parts := strings.SplitN(choice.Value, "|", 2)
+	settings := current.Settings
+	settings.Model, settings.OsVersion = parts[0], parts[1]
+	profile, err := a.setDevice(settings)
+	if err != nil {
+		log.Printf("Apple device update: rejected settings")
+		a.render(w, http.StatusBadRequest, result{DeviceMessage: "Не удалось сохранить выбранный профиль устройства."})
+		return
+	}
+	a.deviceMu.Lock()
+	a.device = profile
+	a.deviceMu.Unlock()
+	a.clearKeys()
+	a.render(w, http.StatusOK, result{DeviceMessage: "Профиль устройства сохранён."})
 }
 
 func (a *localAuth) signIn(w http.ResponseWriter, r *http.Request) {
@@ -209,6 +323,21 @@ func (a *localAuth) signIn(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	data.OK = true
+	device := a.currentDevice()
+	data.DeviceId, data.DeviceModel, data.DeviceOs = device.Id, device.Model, device.Settings.OsVersion
+	if a.deviceRecord != nil {
+		record, recordErr := a.deviceRecord()
+		if recordErr == nil {
+			body, encodeErr := encodePortableDevice(record)
+			if encodeErr == nil {
+				data.DeviceToken = a.storeDevice(body, device.Guid)
+			} else {
+				log.Printf("Apple device export: invalid installation record")
+			}
+		} else {
+			log.Printf("Apple device export: state unavailable")
+		}
+	}
 	a.attachKeys(ctx, w, &data, client, email)
 }
 
@@ -228,6 +357,9 @@ func (a *localAuth) loginFailure(w http.ResponseWriter, data result, code string
 		data.Message = "Apple отправила код подтверждения на доверенное устройство."
 	case applekit.LoginVerificationCodeRejected:
 		data.Message = "Apple отклонила код. Проверьте его и повторите попытку."
+	case applekit.LoginVerificationCodeUnavailable:
+		data.Verification = true
+		data.Message = "Apple не смогла отправить код. Если у вас есть код с доверенного устройства, введите его здесь."
 	case applekit.LoginVerificationExpired:
 		data.Verification = false
 		data.Message = "Срок действия кода истёк. Начните вход заново."
@@ -237,6 +369,9 @@ func (a *localAuth) loginFailure(w http.ResponseWriter, data result, code string
 	case applekit.LoginDeviceVerificationRequired:
 		data.Verification = false
 		data.Message = "Apple не подтвердила регистрацию этого устройства."
+	case applekit.LoginDeviceRejected:
+		data.Verification = false
+		data.Message = "Apple отклонила это устройство. Создайте новое устройство командой -generate-device и повторите вход."
 	case applekit.LoginStorageFailed:
 		data.Verification = false
 		data.Message = "Не удалось сохранить локальную регистрацию устройства."
@@ -288,7 +423,8 @@ func (a *localAuth) attachKeys(ctx context.Context, w http.ResponseWriter, data 
 		a.render(w, http.StatusOK, *data)
 		return
 	}
-	*data = result{OK: true, Dsid: dsid, UserHex: userHex, KeyCount: len(keys.Keys), KeyToken: a.storeKeys(body, dsid)}
+	data.OK, data.Dsid, data.UserHex = true, dsid, userHex
+	data.KeyCount, data.KeyToken = len(keys.Keys), a.storeKeys(body, dsid)
 	a.render(w, http.StatusOK, *data)
 }
 
@@ -360,6 +496,76 @@ func (a *localAuth) clearKeys() {
 		clear(a.ready.body)
 		a.ready = nil
 	}
+	if a.deviceReady != nil {
+		clear(a.deviceReady.body)
+		a.deviceReady = nil
+	}
+}
+
+func (a *localAuth) storeDevice(body []byte, guid string) string {
+	token := rand.Text()
+	a.store.Lock()
+	defer a.store.Unlock()
+	if a.deviceReady != nil {
+		clear(a.deviceReady.body)
+	}
+	a.deviceReady = &devicePackage{token: token, name: "appleseum-device-" + guid + ".json", body: body}
+	return token
+}
+
+func (a *localAuth) downloadDevice(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		w.Header().Set("Allow", "POST")
+		http.Error(w, "Метод недоступен", http.StatusMethodNotAllowed)
+		return
+	}
+	r.Body = http.MaxBytesReader(w, r.Body, maxFormBytes)
+	if err := r.ParseForm(); err != nil {
+		http.Error(w, "Некорректная форма", http.StatusBadRequest)
+		return
+	}
+	if subtle.ConstantTimeCompare([]byte(r.PostForm.Get("csrf")), []byte(a.csrf)) != 1 {
+		http.Error(w, "Откройте страницу входа заново", http.StatusForbidden)
+		return
+	}
+	a.store.Lock()
+	ready := a.deviceReady
+	a.store.Unlock()
+	if ready == nil || subtle.ConstantTimeCompare([]byte(r.PostForm.Get("device")), []byte(ready.token)) != 1 {
+		http.Error(w, "Файл устройства больше не доступен. Войдите заново.", http.StatusNotFound)
+		return
+	}
+	w.Header().Set("Content-Disposition", `attachment; filename="`+ready.name+`"`)
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(http.StatusOK)
+	_, _ = w.Write(ready.body)
+}
+
+func encodePortableDevice(record applekit.DeviceRecord) ([]byte, error) {
+	if err := applekit.ValidateDeviceRecord(record); err != nil {
+		return nil, err
+	}
+	doc := struct {
+		Version        int                     `json:"v"`
+		Uuid           string                  `json:"uuid"`
+		LocalUser      string                  `json:"localUser"`
+		Settings       applekit.DeviceSettings `json:"settings"`
+		IdmsGeneration int                     `json:"idmsGeneration,omitempty"`
+		Idms           []byte                  `json:"idms,omitempty"`
+		Routing        string                  `json:"routing,omitempty"`
+		Amd            []byte                  `json:"amd,omitempty"`
+		Storefront     string                  `json:"storefront,omitempty"`
+	}{
+		Version:   1,
+		Uuid:      fmt.Sprintf("%X-%X-%X-%X-%X", record.Uuid[:4], record.Uuid[4:6], record.Uuid[6:8], record.Uuid[8:10], record.Uuid[10:]),
+		LocalUser: record.LocalUser, Settings: record.Settings, IdmsGeneration: record.IdmsGeneration,
+		Idms: record.Idms, Routing: strconv.FormatUint(record.Routing, 10), Amd: record.Amd, Storefront: record.Storefront,
+	}
+	body, err := json.MarshalIndent(doc, "", "  ")
+	if err != nil {
+		return nil, err
+	}
+	return append(body, '\n'), nil
 }
 
 // download hands out the portable key only to the page that was rendered for it.
@@ -403,9 +609,27 @@ func logAppleExchange(event applekit.RequestEvent) {
 
 func (a *localAuth) render(w http.ResponseWriter, status int, data result) {
 	data.CSRF = a.csrf
+	device := a.currentDevice()
+	data.DeviceProfileValue = device.Model + "|" + device.Settings.OsVersion
+	data.DeviceOptions = append([]deviceChoice(nil), a.choices...)
+	if !slices.ContainsFunc(data.DeviceOptions, func(choice deviceChoice) bool { return choice.Value == data.DeviceProfileValue }) {
+		data.DeviceOptions = append(data.DeviceOptions, deviceChoice{
+			Value: data.DeviceProfileValue,
+			Label: device.Model + " — macOS " + device.Settings.OsVersion + " (текущий)",
+		})
+	}
+	if !data.OK {
+		data.DeviceId, data.DeviceModel, data.DeviceOs = device.Id, device.Model, device.Settings.OsVersion
+	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.WriteHeader(status)
 	if err := page.Execute(w, data); err != nil {
 		log.Print("Не удалось отправить страницу входа")
 	}
+}
+
+func (a *localAuth) currentDevice() applekit.DeviceProfile {
+	a.deviceMu.RLock()
+	defer a.deviceMu.RUnlock()
+	return a.device
 }

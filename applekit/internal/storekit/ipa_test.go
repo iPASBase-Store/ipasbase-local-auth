@@ -124,6 +124,96 @@ func TestAssemblyPreservesPayloadAndOmitsAccountData(t *testing.T) {
 	}
 }
 
+func TestAssemblyStripsSupportedDeviceIdsOnlyForTvos(t *testing.T) {
+	makeSource := func(infoXml string) string {
+		var source bytes.Buffer
+		writer := zip.NewWriter(&source)
+		for _, entry := range []struct {
+			name string
+			body []byte
+		}{
+			{"Payload/App.app/Info.plist", []byte(infoXml)},
+			{"Payload/App.app/App", []byte("binary")},
+		} {
+			w, err := writer.CreateHeader(&zip.FileHeader{Name: entry.name, Method: zip.Deflate})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := w.Write(entry.body); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := writer.Close(); err != nil {
+			t.Fatal(err)
+		}
+		path := filepath.Join(t.TempDir(), "src.ipa")
+		if err := os.WriteFile(path, source.Bytes(), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return path
+	}
+	readMeta := func(ipaPath string) map[string]any {
+		zr, err := zip.OpenReader(ipaPath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer zr.Close()
+		for _, f := range zr.File {
+			if f.Name != "iTunesMetadata.plist" {
+				continue
+			}
+			rc, err := f.Open()
+			if err != nil {
+				t.Fatal(err)
+			}
+			raw, err := io.ReadAll(rc)
+			rc.Close()
+			if err != nil {
+				t.Fatal(err)
+			}
+			var meta map[string]any
+			if _, err := plist.Unmarshal(raw, &meta); err != nil {
+				t.Fatal(err)
+			}
+			return meta
+		}
+		t.Fatal("missing iTunesMetadata.plist")
+		return nil
+	}
+
+	item := map[string]any{
+		"sinfs": []any{map[string]any{"sinf": []byte("license")}},
+		"metadata": map[string]any{
+			"itemId":                     uint64(42),
+			"itemName":                   "Universal",
+			"softwareSupportedDeviceIds": []any{uint64(9), uint64(13)},
+		},
+	}
+
+	tvSrc := makeSource(`<plist><dict><key>CFBundleExecutable</key><string>App</string><key>CFBundleSupportedPlatforms</key><array><string>AppleTVOS</string></array><key>UIDeviceFamily</key><array><integer>3</integer></array></dict></plist>`)
+	tvDst := filepath.Join(t.TempDir(), "tv.ipa")
+	if err := assembleIpa(context.Background(), tvSrc, tvDst, item); err != nil {
+		t.Fatal(err)
+	}
+	tvMeta := readMeta(tvDst)
+	if _, exists := tvMeta["softwareSupportedDeviceIds"]; exists {
+		t.Fatalf("expected softwareSupportedDeviceIds stripped for tvOS, got %#v", tvMeta)
+	}
+	if tvMeta["itemId"] != uint64(42) || tvMeta["itemName"] != "Universal" || tvMeta["is-purchased-redownload"] != true {
+		t.Fatalf("unexpected tvOS metadata: %#v", tvMeta)
+	}
+
+	iosSrc := makeSource(`<plist><dict><key>CFBundleExecutable</key><string>App</string><key>CFBundleSupportedPlatforms</key><array><string>iPhoneOS</string></array><key>UIDeviceFamily</key><array><integer>1</integer><integer>2</integer></array></dict></plist>`)
+	iosDst := filepath.Join(t.TempDir(), "ios.ipa")
+	if err := assembleIpa(context.Background(), iosSrc, iosDst, item); err != nil {
+		t.Fatal(err)
+	}
+	iosMeta := readMeta(iosDst)
+	if _, exists := iosMeta["softwareSupportedDeviceIds"]; !exists {
+		t.Fatalf("expected softwareSupportedDeviceIds preserved for iOS, got %#v", iosMeta)
+	}
+}
+
 func TestAssemblyRejectsPayloadCrcFailure(t *testing.T) {
 	src, _ := rawSource(t, true)
 	if err := assembleIpa(context.Background(), src, filepath.Join(t.TempDir(), "out.ipa"), map[string]any{"sinfs": []any{map[string]any{"sinf": []byte("license")}}}); err == nil {

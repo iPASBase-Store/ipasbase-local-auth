@@ -201,3 +201,93 @@ func TestCatalogAbortsOnExpiredSessionDuringProbe(t *testing.T) {
 		t.Fatalf("expected ErrSessionExpired, got %v", err)
 	}
 }
+
+func TestCatalogAcceptsOtherIpaPlatformsAndRejectsMacDpInfo(t *testing.T) {
+	const history = `{"purchases":[{"orderId":"o1","lineItems":[` +
+		`{"adamId":"6502920973","kind":"TVApp","nameForDisplay":"Sleep Sounds TV"},` +
+		`{"adamId":"7000000001","kind":"WatchApp","nameForDisplay":"Watch Timer"},` +
+		`{"adamId":"7000000002","kind":"TVApp","nameForDisplay":"Delisted TV"},` +
+		`{"adamId":"7000000003","kind":"MacApp","nameForDisplay":"Mac With DpInfo"},` +
+		`{"adamId":"7000000005","kind":"MacApp","nameForDisplay":"Mac Pkg Extension"},` +
+		`{"adamId":"7000000004","kind":"BaseSubscription","nameForDisplay":"Monthly Plan"}` +
+		`]}]}`
+
+	const lookupJson = `{"results":[` +
+		`{"trackId":6502920973,"kind":"software","fileSizeBytes":"500000"}` +
+		`]}`
+
+	watchReply := downloadReply(t, map[string]any{
+		"songList": []any{map[string]any{
+			"songId": 7_000_000_001,
+			"metadata": map[string]any{
+				"kind":              "software",
+				"product-type":      "watchos-app",
+				"software-platform": "watchos",
+			},
+		}},
+	})
+	tvOmittedPlatformReply := downloadReply(t, map[string]any{
+		"songList": []any{map[string]any{
+			"songId": 7_000_000_002,
+			"metadata": map[string]any{
+				"kind":         "software",
+				"product-type": "ios-app",
+			},
+			"sinfs": []any{map[string]any{"id": 0, "sinf": []byte("mobile-sinf")}},
+		}},
+	})
+	macDpInfoReply := downloadReply(t, map[string]any{
+		"songList": []any{map[string]any{
+			"songId": 7_000_000_003,
+			"metadata": map[string]any{
+				"kind": "software",
+			},
+			"sinfs": []any{map[string]any{"id": 0, "dpInfo": []byte("mac-dpinfo")}},
+		}},
+	})
+	macPkgExtReply := downloadReply(t, map[string]any{
+		"songList": []any{map[string]any{
+			"songId": 7_000_000_005,
+			"URL":    "https://example.test/app.pkg",
+			"metadata": map[string]any{
+				"kind":          "software",
+				"fileExtension": ".pkg",
+			},
+		}},
+	})
+
+	s, _ := macAppDispatchBackend(t,
+		settingsStep(t, 2_026),
+		historyStep(t, 2_026, "", history),
+		lookupStep(t, "kz", []int64{6_502_920_973, 7_000_000_001, 7_000_000_002, 7_000_000_003, 7_000_000_005}, lookupJson),
+		probeDispatchStep(t, 7_000_000_001, watchReply),
+		probeDispatchStep(t, 7_000_000_002, tvOmittedPlatformReply),
+		probeDispatchStep(t, 7_000_000_003, macDpInfoReply),
+		probeDispatchStep(t, 7_000_000_005, macPkgExtReply),
+	)
+
+	resolved := map[int64]bool{}
+	apps, err := s.CatalogWithOptions(context.Background(), CatalogOptions{
+		OnPlatformResolved: func(appId int64, isIos bool) {
+			resolved[appId] = isIos
+		},
+	}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(apps) != 3 {
+		t.Fatalf("expected 3 non-mac apps, got %+v", apps)
+	}
+	if apps[0].Id != 6_502_920_973 || apps[1].Id != 7_000_000_001 || apps[2].Id != 7_000_000_002 {
+		t.Fatalf("unexpected apps: %+v", apps)
+	}
+	if !resolved[6_502_920_973] || !resolved[7_000_000_001] || !resolved[7_000_000_002] || resolved[7_000_000_003] || resolved[7_000_000_005] {
+		t.Fatalf("unexpected resolved map: %+v", resolved)
+	}
+	if _, ok := resolved[7_000_000_003]; !ok {
+		t.Fatalf("expected macOS dpInfo refusal to be recorded definitively: %+v", resolved)
+	}
+	if _, ok := resolved[7_000_000_005]; !ok {
+		t.Fatalf("expected macOS .pkg refusal to be recorded definitively: %+v", resolved)
+	}
+}

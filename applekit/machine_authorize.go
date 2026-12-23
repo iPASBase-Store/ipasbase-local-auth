@@ -97,7 +97,7 @@ func (a *Authenticator) prepareMachineAuthorizationWithPayload(ctx context.Conte
 		headers.Set("X-Apple-AMD", base64.StdEncoding.EncodeToString(amd.Otp))
 		headers.Set("X-Apple-AMD-M", base64.StdEncoding.EncodeToString(amd.MachineId))
 	}
-	request, err := http.NewRequestWithContext(httpx.WithProfile(ctx, httpx.NativeAuthentication), http.MethodPost, bag.AuthorizeMachineURL, bytes.NewReader(body))
+	request, err := http.NewRequestWithContext(httpx.WithOperation(httpx.WithProfile(ctx, httpx.NativeAuthentication), "authorize_machine"), http.MethodPost, bag.AuthorizeMachineURL, bytes.NewReader(body))
 	if err != nil {
 		clear(body)
 		clear(payload[:])

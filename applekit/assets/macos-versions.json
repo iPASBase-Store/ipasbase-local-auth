@@ -1,22 +1,67 @@
 [
   {
+    "version": "27.3.1",
+    "build": "26C91",
+    "darwin": "27.3.0"
+  },
+  {
+    "version": "27.3",
+    "build": "26C62",
+    "darwin": "27.3.0"
+  },
+  {
+    "version": "27.2.1",
+    "build": "26B131",
+    "darwin": "27.2.0"
+  },
+  {
     "version": "27.2",
-    "build": "26B123"
+    "build": "26B123",
+    "darwin": "27.2.0"
   },
   {
     "version": "27.0.1",
-    "build": "26A434"
+    "build": "26A434",
+    "darwin": "27.0.0"
+  },
+  {
+    "version": "26.7.5",
+    "build": "25G450",
+    "darwin": "25.6.0"
+  },
+  {
+    "version": "26.7",
+    "build": "25G229",
+    "darwin": "25.6.0"
   },
   {
     "version": "26.6.2",
-    "build": "25G83"
+    "build": "25G83",
+    "darwin": "25.6.0"
   },
   {
     "version": "26.5",
-    "build": "25F71"
+    "build": "25F71",
+    "darwin": "25.5.0"
+  },
+  {
+    "version": "15.8.5",
+    "build": "24H350",
+    "darwin": "24.6.0"
+  },
+  {
+    "version": "15.8",
+    "build": "24H23",
+    "darwin": "24.6.0"
+  },
+  {
+    "version": "15.7.9",
+    "build": "24G830",
+    "darwin": "24.6.0"
   },
   {
     "version": "15.7",
-    "build": "24G222"
+    "build": "24G222",
+    "darwin": "24.6.0"
   }
 ]

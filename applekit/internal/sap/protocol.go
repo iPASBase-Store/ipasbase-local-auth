@@ -39,7 +39,7 @@ func (p setupProtocol) applyHeaders(request *http.Request) {
 }
 
 func (p setupProtocol) certificate(ctx context.Context, endpoint string) ([]byte, error) {
-	request, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
+	request, err := http.NewRequestWithContext(httpx.WithOperation(ctx, "sap_cert"), http.MethodGet, endpoint, nil)
 	if err != nil {
 		return nil, fmt.Errorf("create SAP certificate request: %w", err)
 	}
@@ -60,7 +60,7 @@ func (p setupProtocol) exchange(ctx context.Context, endpoint string, input []by
 		return nil, fmt.Errorf("encode SAP setup message: %w", err)
 	}
 
-	request, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(envelope))
+	request, err := http.NewRequestWithContext(httpx.WithOperation(ctx, "sap_setup"), http.MethodPost, endpoint, bytes.NewReader(envelope))
 	if err != nil {
 		return nil, fmt.Errorf("create SAP setup request: %w", err)
 	}

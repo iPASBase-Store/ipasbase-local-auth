@@ -140,20 +140,20 @@ func (page purchasePage) appendHistoryPurchases(seenIdx map[int64]int, out *[]Pu
 	for _, order := range *page.Purchases {
 		for _, item := range order.LineItems {
 			isIos := item.Kind == "IOSApp"
-			isMac := includeMac && item.Kind == "MacApp"
-			if !isIos && !isMac {
+			isCandidate := includeMac && !isIos && strings.HasSuffix(item.Kind, "App")
+			if !isIos && !isCandidate {
 				continue
 			}
 			var number json.Number
 			if err := json.Unmarshal(item.Id, &number); err != nil {
-				if isMac {
+				if isCandidate {
 					continue
 				}
 				return fmt.Errorf("purchase contains an invalid iOS app ID")
 			}
 			id, err := strconv.ParseInt(string(number), 10, 64)
 			if err != nil || id <= 0 {
-				if isMac {
+				if isCandidate {
 					continue
 				}
 				return fmt.Errorf("purchase contains an invalid iOS app ID")
@@ -190,7 +190,7 @@ func (page purchasePage) appendHistoryPurchases(seenIdx map[int64]int, out *[]Pu
 				Price:         item.Price,
 				Date:          date,
 				ArtworkUrl:    artwork,
-				needsIosCheck: isMac,
+				needsIosCheck: isCandidate,
 			})
 		}
 	}

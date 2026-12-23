@@ -58,7 +58,7 @@ func (c *Client) Fetch(ctx context.Context, raw string) ([]byte, error) {
 		return nil
 	}
 
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, raw, nil)
+	req, err := http.NewRequestWithContext(httpx.WithOperation(ctx, "artwork"), http.MethodGet, raw, nil)
 	if err != nil {
 		return nil, err
 	}

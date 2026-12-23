@@ -363,3 +363,98 @@ func TestFlowRejectedCodeCanRetryButAcceptedCodeCannotReplay(t *testing.T) {
 		t.Fatal("accepted code replayed")
 	}
 }
+
+func TestFlowComposesSmsVerification(t *testing.T) {
+	device := testDevice()
+	options := applebackemu.GrandSlamOptions{
+		Account:             backendAccount(),
+		Device:              applebackemu.AuthDevice{ClientInfo: device.ClientInfo, Language: device.Language, ClientData: device.Cpd},
+		RequireVerification: true,
+		VerificationAuth:    "secondaryAuth",
+	}
+	first, err := applebackemu.GrandSlam(options)
+	if err != nil {
+		t.Fatal(err)
+	}
+	initialDelivery, err := applebackemu.PhoneDelivery(applebackemu.PhoneOptions{Device: options.Device, Adsid: options.Account.Adsid, Idms: options.Account.Idms, Code: "123456", PhoneId: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	initialDelivery.Response = applebackemu.Response{
+		StatusCode: 412,
+		Header:     map[string][]string{"Content-Type": {"application/json"}},
+		Body:       []byte(`{"trustedPhoneNumbers":[{"id":2,"pushMode":"sms"}]}`),
+	}
+	phoneSteps, err := applebackemu.PhoneVerification(applebackemu.PhoneOptions{Device: options.Device, Adsid: options.Account.Adsid, Idms: options.Account.Idms, Code: "123456", PhoneId: 2})
+	if err != nil {
+		t.Fatal(err)
+	}
+	rejectedVerify, err := applebackemu.PhoneCodeVerification(applebackemu.PhoneOptions{Device: options.Device, Adsid: options.Account.Adsid, Idms: options.Account.Idms, Code: "111111", PhoneId: 2})
+	if err != nil {
+		t.Fatal(err)
+	}
+	rejectedVerify.Response = applebackemu.Response{
+		StatusCode: 400,
+		Header:     map[string][]string{"Content-Type": {"application/json"}},
+		Body:       []byte(`{"serviceErrors":[{"code":"-21669"}]}`),
+	}
+	options.RequireVerification = false
+	options.VerificationAuth = ""
+	options.RequireVerifiedCookie = true
+	fresh, err := applebackemu.GrandSlam(options)
+	if err != nil {
+		t.Fatal(err)
+	}
+	bag, err := applebackemu.ServiceBag(applebackemu.BagOptions{Storefront: "143517-2,34", Language: "en-RU", UtcOffsetSeconds: 10_800})
+	if err != nil {
+		t.Fatal(err)
+	}
+	native, err := applebackemu.NativeAuthentication(applebackemu.NativeOptions{
+		Account: backendAccount(), Guid: "001122AABBCC", Signature: bytes.Repeat([]byte{0x55}, 501), PasswordToken: "synthetic-password-token", Storefront: "143517-2,34", Pod: "42",
+		Header: http.Header{
+			"Accept-Language": {"en-RU"}, "X-Apple-Store-Front": {"143517-2,34"}, "X-Apple-Tz": {"10800"},
+			"X-Apple-I-MD": {"synthetic-md"}, "X-Apple-I-MD-M": {"synthetic-mid"}, "X-Apple-I-MD-LU": {"synthetic-local-user"}, "X-Apple-I-MD-RINFO": {"17106176"},
+			"X-Apple-I-Client-Time": {"2026-11-01T12:30:00Z"}, "X-Apple-I-Locale": {"en_RU"}, "X-Apple-I-TimeZone": {"Europe/Moscow"}, "X-Apple-Age-Area-Compliance-ID": {"RU"},
+			"X-Apple-AMD": nil, "X-Apple-AMD-M": nil, "Cookie": nil,
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	native.Response.Header.Set("Set-Cookie", "store-session=issued; Domain=.itunes.apple.com; Path=/; Secure")
+
+	steps := append(first, initialDelivery, phoneSteps[0], rejectedVerify, phoneSteps[1])
+	steps = append(steps, fresh...)
+	steps = append(steps, bag, native)
+
+	flow, fixture := backendFlow(t, applebackemu.InMemory, steps...)
+	signer := &testSigner{}
+	flow.deps.newSigner = func(context.Context, sap.Config) (sap.ActionSigner, error) {
+		return signer, nil
+	}
+	account := backendAccount()
+	auth, err := flow.AuthenticatePassword(context.Background(), account.AppleId, account.Password)
+	if err != nil || auth.Verification == nil || auth.Verification.session.Auth != "secondaryAuth" {
+		t.Fatalf("expected SMS verification challenge, got %+v err=%v", auth, err)
+	}
+	if err := flow.RequestVerificationCode(context.Background(), auth.Verification); err != nil {
+		t.Fatal(err)
+	}
+	if auth.Verification.session.PhoneId != 2 {
+		t.Fatalf("expected selected phoneId=2, got %d", auth.Verification.session.PhoneId)
+	}
+	if _, err := flow.CompleteVerification(context.Background(), auth.Verification, "111111", account.AppleId, account.Password); !errors.Is(err, grandslam.ErrVerificationCodeRejected) {
+		t.Fatalf("expected rejected code error, got %v", err)
+	}
+	identity, err := flow.CompleteVerification(context.Background(), auth.Verification, "123456", account.AppleId, account.Password)
+	if err != nil {
+		t.Fatal(err)
+	}
+	session, err := flow.OpenStore(context.Background(), identity)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if session.Account.PasswordToken != "synthetic-password-token" || len(fixture.Requests()) != 10 {
+		t.Fatalf("unexpected SMS flow completion: requests=%d", len(fixture.Requests()))
+	}
+}

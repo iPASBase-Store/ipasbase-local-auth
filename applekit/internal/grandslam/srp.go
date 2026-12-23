@@ -41,7 +41,7 @@ var srpModulus = func() *big.Int {
 	return new(big.Int).SetBytes(srpPrime)
 }()
 var srpGenerator = big.NewInt(2)
-var srpPaddedGenerator = srpGenerator.FillBytes(make([]byte, srpGroupSize))
+var srpPaddedGenerator = padGroup(srpGenerator)
 var srpMultiplier = integerHash(srpPrime, srpPaddedGenerator)
 var srpGroupHash = func() []byte {
 	out := hash(srpPrime)
@@ -96,10 +96,10 @@ func newClient(username, password string, secret []byte) (*Client, error) {
 		return nil, errors.New("grandslam: zero SRP secret")
 	}
 	A := new(big.Int).Exp(srpGenerator, a, modulus())
-	return &Client{username: username, password: []byte(password), secret: a, public: A.Bytes()}, nil
+	return &Client{username: username, password: []byte(password), secret: a, public: padGroup(A)}, nil
 }
 
-// Public returns A2k in minimal big-endian encoding.
+// Public returns A2k padded to the 256-byte SRP-2048 group width, matching Apple corecrypto (ccsrp).
 func (c *Client) Public() []byte { return bytes.Clone(c.public) }
 
 func (c *Client) Close() {
@@ -152,9 +152,9 @@ func (c *Client) Challenge(ch Challenge) ([]byte, error) {
 	// Username is omitted only from x; the colon and username hash in M1 remain.
 	x := integerHash(ch.Salt, hash([]byte(":"), password))
 	k := srpMultiplier
-	A := new(big.Int).SetBytes(c.public)
-	// u uses padded A/B; M1/M2 use minimal encodings.
-	u := integerHash(A.FillBytes(make([]byte, srpGroupSize)), B.FillBytes(make([]byte, srpGroupSize)))
+	bPadded := padGroup(B)
+	// Match Apple corecrypto (CCSRP_OPTION_SRP6a_HASH): pad A, B, and S to the 256-byte group width.
+	u := integerHash(c.public, bPadded)
 	if u.Sign() == 0 {
 		return nil, errors.New("grandslam: zero SRP scrambling parameter")
 	}
@@ -167,8 +167,8 @@ func (c *Client) Challenge(ch Challenge) ([]byte, error) {
 	if shared.Sign() == 0 {
 		return nil, errors.New("grandslam: zero SRP shared secret")
 	}
-	key := hash(shared.Bytes())
-	proof := hash(srpGroupHash, hash([]byte(c.username)), ch.Salt, c.public, B.Bytes(), key)
+	key := hash(padGroup(shared))
+	proof := hash(srpGroupHash, hash([]byte(c.username)), ch.Salt, c.public, bPadded, key)
 	c.expectedProof = hash(c.public, proof, key)
 	c.key = key
 	c.protocol = ch.Protocol
@@ -221,6 +221,8 @@ func negotiationProof(key []byte, protocol string, encrypted, serverContext []by
 }
 
 func modulus() *big.Int { return new(big.Int).Set(srpModulus) }
+
+func padGroup(value *big.Int) []byte { return value.FillBytes(make([]byte, srpGroupSize)) }
 
 func hash(parts ...[]byte) []byte {
 	h := sha256.New()

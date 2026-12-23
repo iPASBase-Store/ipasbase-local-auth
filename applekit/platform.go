@@ -24,6 +24,7 @@ type DeviceModel struct {
 type MacOsVersion struct {
 	Version string `json:"version"`
 	Build   string `json:"build"`
+	Darwin  string `json:"darwin"`
 }
 
 //go:embed assets/device-models.json
@@ -112,7 +113,7 @@ func (d DeviceSettings) platform() (httpx.Platform, error) {
 	if model < 0 || version < 0 || major < deviceModels[model].MinOs || major > deviceModels[model].MaxOs {
 		return httpx.Platform{}, fmt.Errorf("unsupported device model or macOS version")
 	}
-	return httpx.Platform{Model: d.Model, Version: d.OsVersion, Build: macOsVersions[version].Build}, nil
+	return httpx.Platform{Model: d.Model, Version: d.OsVersion, Build: macOsVersions[version].Build, Darwin: macOsVersions[version].Darwin}, nil
 }
 
 func (o AuthenticatorOptions) platform() httpx.Platform {

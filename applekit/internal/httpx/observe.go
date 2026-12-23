@@ -19,6 +19,7 @@ const (
 // Host retains any explicit port; Path is escaped and excludes the query.
 // DurationMs ends at response headers, not completion of the body.
 type RequestEvent struct {
+	Operation     string
 	Method        string
 	Host          string
 	Path          string
@@ -33,6 +34,8 @@ type RequestEvent struct {
 
 type observedBody struct {
 	io.ReadCloser
+	mu           sync.Mutex
+	closed       bool
 	buffer       bytes.Buffer
 	count        int64
 	once         sync.Once
@@ -44,30 +47,42 @@ type observedBody struct {
 
 func (b *observedBody) finish() {
 	b.once.Do(func() {
-		if b.capture != nil {
-			b.capture.Close()
-			b.event.ExchangeFile = b.capture.Filename
+		b.mu.Lock()
+		b.closed = true
+		capture := b.capture
+		b.capture = nil
+		if capture != nil {
+			capture.Close()
+			b.event.ExchangeFile = capture.Filename
 		} else if !b.metadataOnly {
 			b.event.ResponseBody = b.buffer.Bytes()
 		}
 		b.event.ResponseBytes = b.count
-		b.event.Truncated = !b.metadataOnly && b.capture == nil && b.count > MaxCapturedBody
-		b.observe(b.event)
+		b.event.Truncated = !b.metadataOnly && capture == nil && b.count > MaxCapturedBody
+		event := b.event
+		b.mu.Unlock()
+		b.observe(event)
 	})
 }
 
 func (b *observedBody) Read(p []byte) (int, error) {
 	n, err := b.ReadCloser.Read(p)
-	b.count += int64(n)
-	if b.capture != nil {
-		b.capture.Write(p[:n])
-	} else if left := MaxCapturedBody - b.buffer.Len(); !b.metadataOnly && left > 0 {
-		b.buffer.Write(p[:min(n, left)])
-	}
-	if err != nil {
-		if err != io.EOF {
+	b.mu.Lock()
+	if !b.closed {
+		if n > 0 {
+			b.count += int64(n)
+			if b.capture != nil {
+				b.capture.Write(p[:n])
+			} else if left := MaxCapturedBody - b.buffer.Len(); !b.metadataOnly && left > 0 {
+				b.buffer.Write(p[:min(n, left)])
+			}
+		}
+		if err != nil && err != io.EOF {
 			b.event.Error = "response_read"
 		}
+	}
+	b.mu.Unlock()
+	if err != nil {
 		b.finish()
 	}
 	return n, err
@@ -76,6 +91,17 @@ func (b *observedBody) Read(p []byte) (int, error) {
 func (b *observedBody) Close() error { err := b.ReadCloser.Close(); b.finish(); return err }
 
 type observerKey struct{}
+type operationKey struct{}
+
+// WithOperation attaches a short static operation label to outgoing Apple requests.
+func WithOperation(ctx context.Context, op string) context.Context {
+	return context.WithValue(ctx, operationKey{}, op)
+}
+
+func operationFromContext(ctx context.Context) string {
+	op, _ := ctx.Value(operationKey{}).(string)
+	return op
+}
 
 type requestObserver struct {
 	observe      func(RequestEvent)
@@ -126,7 +152,7 @@ func (rt *roundTripper) RoundTrip(req *http.Request) (*http.Response, error) {
 	if path == "" {
 		path = "/"
 	}
-	event := RequestEvent{Method: req.Method, Host: req.URL.Host, Path: path, DurationMs: time.Since(start).Milliseconds()}
+	event := RequestEvent{Operation: operationFromContext(req.Context()), Method: req.Method, Host: req.URL.Host, Path: path, DurationMs: time.Since(start).Milliseconds()}
 	if resp != nil {
 		event.Status = resp.StatusCode
 	}

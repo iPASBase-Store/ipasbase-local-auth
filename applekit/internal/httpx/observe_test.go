@@ -2,20 +2,57 @@ package httpx
 
 import (
 	"bytes"
+	"compress/gzip"
 	"context"
 	"encoding/json"
 	"io"
 	"net/http"
+	"os"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 )
 
 type captureTestWriter struct {
 	bytes.Buffer
-	closes int
+	closes           int
+	closed           bool
+	writesAfterClose int
 }
 
-func (w *captureTestWriter) Close() error { w.closes++; return nil }
+func (w *captureTestWriter) Write(p []byte) (int, error) {
+	if w.closed {
+		w.writesAfterClose++
+		return 0, &os.PathError{Op: "write", Path: "fixture.http", Err: os.ErrClosed}
+	}
+	return w.Buffer.Write(p)
+}
+
+func (w *captureTestWriter) Close() error {
+	w.closes++
+	w.closed = true
+	return nil
+}
+
+type strictCaptureFile struct {
+	file       *os.File
+	closes     atomic.Int64
+	writeError atomic.Bool
+}
+
+func (f *strictCaptureFile) Write(p []byte) (int, error) {
+	n, err := f.file.Write(p)
+	if err != nil {
+		f.writeError.Store(true)
+	}
+	return n, err
+}
+
+func (f *strictCaptureFile) Close() error {
+	f.closes.Add(1)
+	return f.file.Close()
+}
 
 func TestExchangeCaptureStreamsCompleteResponse(t *testing.T) {
 	payload := bytes.Repeat([]byte("full-response-marker"), 100_000)
@@ -24,8 +61,8 @@ func TestExchangeCaptureStreamsCompleteResponse(t *testing.T) {
 	body := &observedBody{ReadCloser: io.NopCloser(bytes.NewReader(payload)), capture: &ExchangeCapture{WriteCloser: output, Filename: "fixture.http"}, observe: func(e RequestEvent) { events = append(events, e) }}
 	read, err := io.ReadAll(body)
 	body.Close()
-	if err != nil || !bytes.Equal(read, payload) || !bytes.Equal(output.Bytes(), payload) || output.closes != 1 {
-		t.Fatal("exchange changed or truncated")
+	if err != nil || !bytes.Equal(read, payload) || !bytes.Equal(output.Bytes(), payload) || output.closes != 1 || output.writesAfterClose != 0 {
+		t.Fatal("exchange changed, truncated, or written after close")
 	}
 	if len(events) != 1 || events[0].ExchangeFile != "fixture.http" || events[0].ResponseBytes != int64(len(payload)) || events[0].Truncated || len(events[0].ResponseBody) != 0 {
 		t.Fatal("response was accumulated or not logged")
@@ -130,5 +167,166 @@ func TestMetadataObserverDoesNotCaptureBodies(t *testing.T) {
 	body.Close()
 	if body.buffer.Cap() != 0 || len(events) != 1 || events[0].Status != 200 || events[0].ResponseBytes != int64(len(payload)) || events[0].ResponseBody != nil || events[0].Truncated {
 		t.Fatalf("body accumulated or metadata lost: buffer=%d events=%+v", body.buffer.Cap(), events)
+	}
+}
+
+func TestExchangeCaptureGzipReadAfterEof(t *testing.T) {
+	payload := bytes.Repeat([]byte("Apple response\n"), 64)
+	var compressed bytes.Buffer
+	gz := gzip.NewWriter(&compressed)
+	if _, err := gz.Write(payload); err != nil {
+		t.Fatal(err)
+	}
+	if err := gz.Close(); err != nil {
+		t.Fatal(err)
+	}
+	wire := compressed.Bytes()
+
+	t.Run("buffer", func(t *testing.T) {
+		output := &captureTestWriter{}
+		var events []RequestEvent
+		body := &observedBody{
+			ReadCloser: io.NopCloser(bytes.NewReader(wire)),
+			capture:    &ExchangeCapture{WriteCloser: output, Filename: "fixture.http"},
+			observe:    func(e RequestEvent) { events = append(events, e) },
+		}
+		resp := &http.Response{
+			Header: http.Header{"Content-Encoding": {"gzip"}},
+			Body:   body,
+		}
+		decoded, err := ReadResponseBody(resp, 1_048_576)
+		if err != nil {
+			t.Fatalf("ReadResponseBody failed: %v", err)
+		}
+		body.Close()
+		_, _ = body.Read(make([]byte, 8))
+		if !bytes.Equal(decoded, payload) {
+			t.Fatal("decoded payload mismatch")
+		}
+		if output.writesAfterClose != 0 {
+			t.Fatalf("capture written after close %d times", output.writesAfterClose)
+		}
+		if output.closes != 1 {
+			t.Fatalf("capture closed %d times, want 1", output.closes)
+		}
+		if !bytes.Equal(output.Bytes(), wire) {
+			t.Fatal("captured exchange mismatch")
+		}
+		if len(events) != 1 || events[0].ExchangeFile != "fixture.http" || events[0].ResponseBytes != int64(len(wire)) {
+			t.Fatalf("unexpected events: %+v", events)
+		}
+	})
+
+	t.Run("file", func(t *testing.T) {
+		file, err := os.CreateTemp(t.TempDir(), "exchange-*.http")
+		if err != nil {
+			t.Fatal(err)
+		}
+		output := &strictCaptureFile{file: file}
+		var events []RequestEvent
+		body := &observedBody{
+			ReadCloser: io.NopCloser(bytes.NewReader(wire)),
+			capture:    &ExchangeCapture{WriteCloser: output, Filename: "fixture.http"},
+			observe:    func(e RequestEvent) { events = append(events, e) },
+		}
+		resp := &http.Response{
+			Header: http.Header{"Content-Encoding": {"gzip"}},
+			Body:   body,
+		}
+		decoded, err := ReadResponseBody(resp, 1_048_576)
+		if err != nil {
+			t.Fatalf("ReadResponseBody failed: %v", err)
+		}
+		body.Close()
+		_, _ = body.Read(make([]byte, 8))
+		if !bytes.Equal(decoded, payload) {
+			t.Fatal("decoded payload mismatch")
+		}
+		if output.writeError.Load() {
+			t.Fatal("capture file received write error after close")
+		}
+		if output.closes.Load() != 1 {
+			t.Fatalf("capture closed %d times, want 1", output.closes.Load())
+		}
+		saved, err := os.ReadFile(file.Name())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !bytes.Equal(saved, wire) {
+			t.Fatal("captured file mismatch")
+		}
+		if len(events) != 1 || events[0].ExchangeFile != "fixture.http" || events[0].ResponseBytes != int64(len(wire)) {
+			t.Fatalf("unexpected events: %+v", events)
+		}
+	})
+}
+
+func TestObservedBodyConcurrentReadAndClose(t *testing.T) {
+	for range 20 {
+		file, err := os.CreateTemp(t.TempDir(), "exchange-*.http")
+		if err != nil {
+			t.Fatal(err)
+		}
+		output := &strictCaptureFile{file: file}
+		pr, pw := io.Pipe()
+		var observed atomic.Int64
+		body := &observedBody{
+			ReadCloser: pr,
+			capture:    &ExchangeCapture{WriteCloser: output, Filename: "fixture.http"},
+			observe:    func(RequestEvent) { observed.Add(1) },
+		}
+
+		var wg sync.WaitGroup
+		wg.Add(3)
+		go func() {
+			defer wg.Done()
+			chunk := bytes.Repeat([]byte("chunk-data"), 16)
+			for range 10 {
+				if _, err := pw.Write(chunk); err != nil {
+					return
+				}
+			}
+			_ = pw.Close()
+		}()
+		go func() {
+			defer wg.Done()
+			buf := make([]byte, 32)
+			for {
+				if _, err := body.Read(buf); err != nil {
+					return
+				}
+			}
+		}()
+		go func() {
+			defer wg.Done()
+			_ = body.Close()
+			_ = pw.Close()
+		}()
+		wg.Wait()
+
+		if output.writeError.Load() {
+			t.Fatal("capture file received write error after close")
+		}
+		if output.closes.Load() != 1 {
+			t.Fatalf("capture closed %d times, want 1", output.closes.Load())
+		}
+		if observed.Load() != 1 {
+			t.Fatalf("observe called %d times, want 1", observed.Load())
+		}
+	}
+}
+
+func TestWithOperationPopulatesRequestEvent(t *testing.T) {
+	var events []RequestEvent
+	ctx := WithOperation(WithRequestMetadataObserver(context.Background(), func(e RequestEvent) {
+		events = append(events, e)
+	}), "grandslam_init")
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, "http://gsa.apple.com/grandslam/GsService2", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _ = NewClient(nil).Do(req)
+	if len(events) != 1 || events[0].Operation != "grandslam_init" || events[0].Host != "gsa.apple.com" {
+		t.Fatalf("unexpected events: %+v", events)
 	}
 }

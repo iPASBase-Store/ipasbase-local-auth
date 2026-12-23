@@ -15,6 +15,7 @@ import (
 
 const (
 	midServiceProvisioningStatus = 433
+	deviceRejectedStatus         = 434
 )
 
 // LoginError must contain only allowlisted metadata, never free-form server text or secrets.
@@ -26,6 +27,11 @@ type LoginError struct {
 	Message    string
 	BodyFormat string
 	BodyBytes  int
+	Action     string
+	Model      string
+	OsVersion  string
+	Build      string
+	Darwin     string
 	cause      error
 }
 
@@ -33,6 +39,17 @@ func (e *LoginError) Error() string {
 	text := fmt.Sprintf("stage=%s reason=%s status=%d failure=%s message=%s", e.Stage, e.Reason, e.Status, e.Failure, e.Message)
 	if e.BodyFormat != "" {
 		text += fmt.Sprintf(" body=%s bytes=%d", e.BodyFormat, e.BodyBytes)
+	}
+	return text
+}
+
+func (e *LoginError) Diagnostic() string {
+	text := "login " + e.Error()
+	if e.Action != "" {
+		text += " action=" + e.Action
+	}
+	if e.Model != "" {
+		text += fmt.Sprintf(" model=%s os=%s build=%s darwin=%s", e.Model, e.OsVersion, e.Build, e.Darwin)
 	}
 	return text
 }
@@ -73,10 +90,12 @@ func NewLoginError(stage string, err error) *LoginError {
 		result.Failure = fmt.Sprint(status.Code)
 		result.Message = fmt.Sprintf("hsc_%d", status.ServerStatus)
 		switch {
-		case status.DeviceData != "" || status.ServerStatus == 434:
+		case status.DeviceData != "" || status.ServerStatus == deviceRejectedStatus:
 			result.Reason = "device_verification_required"
 		case stage == "idms_provisioning" && (status.HttpStatus == midServiceProvisioningStatus || status.HttpStatus == http.StatusOK):
 			result.Reason = "device_provisioning_rejected"
+		case stage == "grandslam" && (status.Code == -29_004 || status.ServerStatus == midServiceProvisioningStatus):
+			result.Reason = "device_rejected"
 		case stage == "grandslam" && (status.Code == -20_970 || status.Code == -20_101):
 			result.Reason = "account_credentials_rejected"
 		case stage == "grandslam" && errors.Is(err, grandslam.ErrPasswordRejected):

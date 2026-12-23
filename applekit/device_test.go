@@ -429,3 +429,22 @@ func TestMergeIdmsProvisioningUpdatesFreshMatchingDeviceOnly(t *testing.T) {
 		t.Fatal("overwrote equal IdmsGeneration")
 	}
 }
+
+func TestNewDeviceRecordAndProfileOf(t *testing.T) {
+	rec, err := NewDeviceRecord()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := ValidateDeviceRecord(rec); err != nil {
+		t.Fatalf("NewDeviceRecord produced invalid record: %v", err)
+	}
+	prof := DeviceProfileOf(rec)
+	if prof.Id == "" || prof.Guid == "" || prof.MachineName == "" || prof.Settings.Model == "" || prof.Settings.OsVersion == "" {
+		t.Fatalf("incomplete profile: %+v", prof)
+	}
+	bad := rec
+	bad.Uuid = [16]byte{}
+	if err := ValidateDeviceRecord(bad); err == nil {
+		t.Fatal("accepted zero UUID")
+	}
+}

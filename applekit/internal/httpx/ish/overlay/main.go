@@ -24,6 +24,7 @@ func generate(output string) error {
 		"crypto/internal/fips140/aes/gcm/gcm_noasm.go": "platform",
 		"crypto/internal/fips140/aes/ish_linux_386.go": "aes",
 		"crypto/cipher/ish_linux_386.go":               "cipher",
+		"crypto/tls/ish_linux_386.go":                  "tls",
 	} {
 		source, err := templates.ReadFile(name + ".go.txt")
 		if err != nil {

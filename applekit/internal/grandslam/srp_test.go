@@ -62,6 +62,9 @@ func TestSrpIndependentVectors(t *testing.T) {
 	for _, v := range vectors(t) {
 		t.Run(v.Name, func(t *testing.T) {
 			c := prepare(t, v)
+			if len(c.Public()) != srpGroupSize {
+				t.Fatalf("client public length %d != %d", len(c.Public()), srpGroupSize)
+			}
 			if !bytes.Equal(c.Public(), unhex(t, v.Public)) {
 				t.Fatal("client public differs from reference")
 			}
@@ -75,6 +78,37 @@ func TestSrpIndependentVectors(t *testing.T) {
 				t.Fatal("password or ephemeral secret retained after challenge")
 			}
 		})
+	}
+}
+
+func TestSrpChallengeAcceptsPaddedAndMinimalServerPublic(t *testing.T) {
+	var v vector
+	for _, candidate := range vectors(t) {
+		if candidate.Name == "short_B" {
+			v = candidate
+			break
+		}
+	}
+	if v.Name == "" {
+		t.Fatal("missing short_B vector")
+	}
+	paddedB := append(make([]byte, srpGroupSize-1), 1)
+	c, err := newClient(v.Username, v.Password, unhex(t, v.Private))
+	if err != nil {
+		t.Fatal(err)
+	}
+	proof, err := c.Challenge(Challenge{Salt: unhex(t, v.Salt), Public: paddedB, Iterations: v.Iterations, Protocol: v.Protocol})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(proof, unhex(t, v.Proof)) {
+		t.Fatal("padded server_public proof differs from minimal")
+	}
+	if !bytes.Equal(c.key, unhex(t, v.SessionKey)) {
+		t.Fatal("padded server_public session key differs from minimal")
+	}
+	if !bytes.Equal(c.expectedProof, unhex(t, v.ServerProof)) {
+		t.Fatal("padded server_public server proof differs from minimal")
 	}
 }
 

@@ -5,6 +5,7 @@ package ish
 
 import (
 	"crypto/cipher"
+	"crypto/tls"
 	"runtime"
 	"sync"
 
@@ -21,6 +22,7 @@ func installIsh() {
 	// One shared 4.25 KiB copy avoids pointer loads in every emulated AES round.
 	te0, te1, te2, te3, sbox0 = *tables[0], *tables[1], *tables[2], *tables[3], *box
 	cipher.RegisterGcmIsh(newOpenIsh)
+	tls.EnableAesGcmIsh()
 }
 
 func newOpenIsh(view cipher.AesIsh) func(out, nonce, ciphertext, aad []byte) bool {

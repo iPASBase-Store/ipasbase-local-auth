@@ -53,15 +53,25 @@ func TestAssemblyFailurePreservesDestination(t *testing.T) {
 
 func TestMetadataDoesNotMutateResponse(t *testing.T) {
 	accountInfo := map[string]any{"AppleID": "original value", "DSPersonID": uint64(123)}
-	meta := map[string]any{"itemName": "Example", "appleId": "original value", "com.apple.iTunesStore.downloadInfo": accountInfo}
+	meta := map[string]any{
+		"itemName":                           "Example",
+		"appleId":                            "original value",
+		"softwareSupportedDeviceIds":         []any{uint64(9), uint64(13)},
+		"com.apple.iTunesStore.downloadInfo": accountInfo,
+	}
 	item := map[string]any{"metadata": meta}
-	want := map[string]any{"itemName": "Example", "appleId": "original value", "com.apple.iTunesStore.downloadInfo": map[string]any{"AppleID": "original value", "DSPersonID": uint64(123)}}
-	for range 2 {
-		if _, err := buildMetadata(item); err != nil {
+	want := map[string]any{
+		"itemName":                           "Example",
+		"appleId":                            "original value",
+		"softwareSupportedDeviceIds":         []any{uint64(9), uint64(13)},
+		"com.apple.iTunesStore.downloadInfo": map[string]any{"AppleID": "original value", "DSPersonID": uint64(123)},
+	}
+	for _, isTvos := range []bool{false, true} {
+		if _, err := buildMetadata(item, isTvos); err != nil {
 			t.Fatal(err)
 		}
 		if !reflect.DeepEqual(meta, want) {
-			t.Fatal("metadata mutated shared download response")
+			t.Fatalf("isTvos=%v: metadata mutated shared download response", isTvos)
 		}
 	}
 }

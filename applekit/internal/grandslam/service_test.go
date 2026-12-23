@@ -314,7 +314,7 @@ func TestAuthenticateWithClientComposesVerifiedExchange(t *testing.T) {
 }
 
 func TestServiceUsesContextPlatformUserAgent(t *testing.T) {
-	platform := httpx.Platform{Model: "Mac16,13", Version: "27.2", Build: "26B123"}
+	platform := httpx.Platform{Model: "Mac16,13", Version: "27.2", Build: "26B123", Darwin: "27.2.0"}
 	wantAgent := platform.UserAgent(httpx.AuthKit)
 	step := serviceStep(t, "probe@example.invalid", "init", nil, applebackemu.Response{StatusCode: 503})
 	step.Header.Set("User-Agent", wantAgent)

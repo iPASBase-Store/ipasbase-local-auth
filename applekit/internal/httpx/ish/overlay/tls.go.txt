@@ -1,0 +1,6 @@
+//go:build linux && 386 && ishcrypto
+
+package tls
+
+// EnableAesGcmIsh marks AES-GCM as accelerated when iSH SSE2/ASM GCM is installed.
+func EnableAesGcmIsh() { hasAESGCMHardwareSupport = true }

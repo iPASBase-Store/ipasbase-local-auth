@@ -26,8 +26,9 @@ type GrandSlamOptions struct {
 	Device                AuthDevice
 	Protocol              string // Empty selects s2k; s2k_fo is also supported.
 	Iterations            int    // Zero selects 1000 for fast synthetic exchanges.
-	RequireVerification   bool   // Omit PET and return secondaryAuth.
-	RequireVerifiedCookie bool   // Require successful trusted-device confirmation.
+	RequireVerification   bool   // Omit PET and return secondary/trusted-device auth.
+	VerificationAuth      string // Empty defaults to trustedDeviceSecondaryAuth.
+	RequireVerifiedCookie bool   // Require successful 2FA confirmation.
 }
 
 // GrandSlam creates one init/complete exchange, accepting a fresh random client
@@ -102,7 +103,11 @@ func GrandSlam(options GrandSlamOptions) ([]Step, error) {
 		status := map[string]any{"ec": 0}
 		data := map[string]any{"adsid": account.Adsid, "GsIdmsToken": account.Idms, "DsPrsId": account.DirectoryServicesId}
 		if options.RequireVerification {
-			status["au"] = "secondaryAuth"
+			auth := options.VerificationAuth
+			if auth == "" {
+				auth = "trustedDeviceSecondaryAuth"
+			}
+			status["au"] = auth
 		} else {
 			data["t"] = map[string]any{"com.apple.gs.idms.pet": map[string]any{"token": account.Pet}}
 		}
@@ -165,17 +170,18 @@ func newServerSrp(username, password string, clientPublic, salt []byte, protocol
 	k := new(big.Int).SetBytes(digest(padded(n), padded(g)))
 	B := new(big.Int).Mul(k, verifier)
 	B.Add(B, new(big.Int).Exp(g, secret, n)).Mod(B, n)
-	u := new(big.Int).SetBytes(digest(padded(A), padded(B)))
+	aPadded, bPadded := padded(A), padded(B)
+	u := new(big.Int).SetBytes(digest(aPadded, bPadded))
 	shared := new(big.Int).Exp(verifier, u, n)
 	shared.Mul(shared, A).Mod(shared, n)
 	shared.Exp(shared, secret, n)
-	key := digest(shared.Bytes())
+	key := digest(padded(shared))
 	groupHash, generatorHash := digest(padded(n)), digest(padded(g))
 	for i := range groupHash {
 		groupHash[i] ^= generatorHash[i]
 	}
-	proof := digest(groupHash, digest([]byte(username)), salt, A.Bytes(), B.Bytes(), key)
-	return &serverSrp{B.Bytes(), key, proof, digest(A.Bytes(), proof, key)}, nil
+	proof := digest(groupHash, digest([]byte(username)), salt, aPadded, bPadded, key)
+	return &serverSrp{bPadded, key, proof, digest(aPadded, proof, key)}, nil
 }
 
 func keyedDigest(key []byte, data []byte) []byte {

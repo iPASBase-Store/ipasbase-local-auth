@@ -26,6 +26,14 @@ func (e *SessionRejection) Error() string {
 
 func (e *SessionRejection) Unwrap() error { return ErrSessionExpired }
 
+func (e *SessionRejection) Diagnostic() string {
+	text := fmt.Sprintf("session_rejection operation=%s reason=%s status=%d", e.Operation, e.Reason, e.Status)
+	if e.AgeKnown {
+		text += fmt.Sprintf(" age=%s idle=%s", e.Age.Round(time.Second), e.Idle.Round(time.Second))
+	}
+	return text
+}
+
 func authenticationRejected(status int, body []byte) bool {
 	if status == http.StatusUnauthorized {
 		return true

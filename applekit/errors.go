@@ -11,12 +11,14 @@ const (
 	LoginCredentialsRejected
 	LoginPasswordRejected
 	LoginVerificationCodeRejected
+	LoginVerificationCodeUnavailable
 	LoginVerificationExpired
 	LoginStorageFailed
 	LoginDeviceVerificationRequired
 	LoginUnavailable
 	LoginResponseUnexpected
 	LoginDenied
+	LoginDeviceRejected
 )
 
 // LoginFailure classifies a sign-in failure independently of an application's
@@ -45,6 +47,9 @@ func ClassifyLoginError(err error) LoginFailure {
 	case errors.Is(err, ErrVerificationExpired):
 		return LoginVerificationExpired
 	case diagnostic == nil:
+		if errors.Is(err, ErrVerificationCodeUnavailable) {
+			return LoginVerificationCodeUnavailable
+		}
 		return LoginProcessingFailed
 	case diagnostic.Stage == "device_storage":
 		return LoginStorageFailed
@@ -52,8 +57,12 @@ func ClassifyLoginError(err error) LoginFailure {
 	switch diagnostic.Reason {
 	case "verification_code_rejected":
 		return LoginVerificationCodeRejected
+	case "verification_code_unavailable":
+		return LoginVerificationCodeUnavailable
 	case "device_verification_required", "device_provisioning_rejected":
 		return LoginDeviceVerificationRequired
+	case "device_rejected":
+		return LoginDeviceRejected
 	case "dns", "network", "timeout", "certificate":
 		return LoginUnavailable
 	case "unrecognized_result", "invalid_response", "missing_session", "identity_mismatch", "amd_action_limit":

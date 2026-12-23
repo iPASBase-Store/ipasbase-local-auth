@@ -77,7 +77,7 @@ type Authentication struct {
 
 type dependencies struct {
 	authenticate func(context.Context, *http.Client, grandslam.Metadata, string, string, map[string]any) (grandslam.SessionData, error)
-	requestCode  func(context.Context, *http.Client, grandslam.Metadata, grandslam.SessionData, map[string]any) error
+	requestCode  func(context.Context, *http.Client, grandslam.Metadata, *grandslam.SessionData, map[string]any) error
 	verifyCode   func(context.Context, *http.Client, grandslam.Metadata, grandslam.SessionData, map[string]any, string) error
 	fetchBag     func(context.Context, *http.Client, ams.RequestContext) (*ams.Bag, error)
 	newSigner    func(context.Context, sap.Config) (sap.ActionSigner, error)
@@ -101,11 +101,11 @@ func productionDependencies() dependencies {
 		authenticate: func(ctx context.Context, client *http.Client, metadata grandslam.Metadata, username, password string, cpd map[string]any) (grandslam.SessionData, error) {
 			return (grandslam.Service{Http: client, Metadata: metadata}).Authenticate(ctx, username, password, cpd)
 		},
-		requestCode: func(ctx context.Context, client *http.Client, metadata grandslam.Metadata, session grandslam.SessionData, cpd map[string]any) error {
-			return (grandslam.Service{Http: client, Metadata: metadata}).RequestTrustedDeviceCode(ctx, session, cpd)
+		requestCode: func(ctx context.Context, client *http.Client, metadata grandslam.Metadata, session *grandslam.SessionData, cpd map[string]any) error {
+			return (grandslam.Service{Http: client, Metadata: metadata}).RequestVerificationCode(ctx, session, cpd)
 		},
 		verifyCode: func(ctx context.Context, client *http.Client, metadata grandslam.Metadata, session grandslam.SessionData, cpd map[string]any, code string) error {
-			return (grandslam.Service{Http: client, Metadata: metadata}).VerifyTrustedDeviceCode(ctx, session, cpd, code)
+			return (grandslam.Service{Http: client, Metadata: metadata}).VerifyVerificationCode(ctx, session, cpd, code)
 		},
 		fetchBag:  ams.FetchBag,
 		newSigner: sap.NewPureSigner,
@@ -205,7 +205,7 @@ func (f *Flow) RequestVerificationCode(ctx context.Context, pending *Verificatio
 		return stageError("device", err)
 	}
 	ctx = httpx.WithPlatform(ctx, f.context.Platform)
-	if err := f.deps.requestCode(ctx, f.http, f.metadata(), pending.session, cloneMap(f.device.Cpd)); err != nil {
+	if err := f.deps.requestCode(ctx, f.http, f.metadata(), &pending.session, cloneMap(f.device.Cpd)); err != nil {
 		return stageError("verification_request", err)
 	}
 	return nil

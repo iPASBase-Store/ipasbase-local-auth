@@ -27,6 +27,23 @@ const (
 	minDosYear      = 1_980
 )
 
+// EntryNeedsNormalization reports whether f uses non-normalized ZIP headers.
+func EntryNeedsNormalization(f *zip.File) bool {
+	if f == nil {
+		return false
+	}
+	if ver := f.CreatorVersion & 0xff; ver != zipVersion20 && ver != zipVersion45 {
+		return true
+	}
+	if f.Method == zip.Deflate && f.Flags&zipFlagDataDesc == 0 {
+		return true
+	}
+	if f.Method == zip.Store && !strings.HasSuffix(f.Name, "/") && f.Flags&zipFlagDataDesc != 0 {
+		return true
+	}
+	return hasInvalidDosDate(f.ModifiedDate)
+}
+
 // NeedsNormalization reports whether any entry in r uses non-normalized ZIP headers
 // (legacy CreatorVersion != 20/45, Deflate without Data Descriptor, Stored file with Data Descriptor,
 // or invalid DOS modification date).
@@ -35,16 +52,7 @@ func NeedsNormalization(r *zip.Reader) bool {
 		return false
 	}
 	for _, f := range r.File {
-		if ver := f.CreatorVersion & 0xff; ver != zipVersion20 && ver != zipVersion45 {
-			return true
-		}
-		if f.Method == zip.Deflate && f.Flags&zipFlagDataDesc == 0 {
-			return true
-		}
-		if f.Method == zip.Store && !strings.HasSuffix(f.Name, "/") && f.Flags&zipFlagDataDesc != 0 {
-			return true
-		}
-		if hasInvalidDosDate(f.ModifiedDate) {
+		if EntryNeedsNormalization(f) {
 			return true
 		}
 	}

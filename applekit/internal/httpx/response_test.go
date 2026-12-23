@@ -74,3 +74,49 @@ func TestReadResponseBody(t *testing.T) {
 		})
 	}
 }
+
+func TestDiagnosticHelpersAndHttpError(t *testing.T) {
+	if got := (&HttpError{StatusCode: 503}).Diagnostic(); got != "http status=503" {
+		t.Fatalf("HttpError.Diagnostic() = %q", got)
+	}
+	if got := (&DiagnosticError{Message: "bad", Detail: "invalid_body body=html bytes=42"}).Diagnostic(); got != "invalid_body body=html bytes=42" {
+		t.Fatalf("DiagnosticError.Diagnostic() = %q", got)
+	}
+	for _, tc := range []struct {
+		raw  string
+		want string
+	}{
+		{"", "empty"},
+		{"   \r\n\t ", "empty"},
+		{"bplist00\x00\x01", "bplist"},
+		{`  {"errors":[]}`, "json"},
+		{`[1,2,3]`, "json"},
+		{"<!DOCTYPE html><html></html>", "html"},
+		{"<html><body>err</body></html>", "html"},
+		{"<?xml version=\"1.0\"?><plist version=\"1.0\"></plist>", "plist"},
+		{"<?xml version=\"1.0\"?><root/>", "xml"},
+		{"plain text error", "other"},
+	} {
+		if got := BodyFormat([]byte(tc.raw)); got != tc.want {
+			t.Fatalf("BodyFormat(%q) = %q, want %q", tc.raw, got, tc.want)
+		}
+	}
+	for _, tc := range []struct {
+		in   string
+		max  int
+		want string
+	}{
+		{" secondaryAuth ", 32, "secondaryAuth"},
+		{"ERR_CODE-1.2", 32, "ERR_CODE-1.2"},
+		{"", 32, ""},
+		{"has space", 32, ""},
+		{"https://example.com", 32, ""},
+		{"line\nbreak", 32, ""},
+		{"user@example.com", 32, ""},
+		{"too-long-token", 4, ""},
+	} {
+		if got := SafeToken(tc.in, tc.max); got != tc.want {
+			t.Fatalf("SafeToken(%q, %d) = %q, want %q", tc.in, tc.max, got, tc.want)
+		}
+	}
+}

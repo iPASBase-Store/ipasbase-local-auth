@@ -186,6 +186,48 @@ func TestAuthenticatorReturns2FaOnlyAfterSuccessfulRequest(t *testing.T) {
 	}
 }
 
+func TestAuthenticatorRetainsPending2FaWhenCodeDeliveryUnavailable(t *testing.T) {
+	cause := &configurator.StageError{
+		Stage: "verification_request",
+		Cause: &grandslam.StatusError{HttpStatus: 200, Status: grandslam.Status{Code: -28_248, ServerStatus: 500}},
+	}
+	flow := &fakeLoginFlow{t: t, password: "first-password", needsCode: true, requestErr: cause}
+	a := testAuthenticator(t, flow)
+	_, err := a.SignIn(context.Background(), "person@example.invalid", "first-password", "")
+	if !errors.Is(err, ErrVerificationCodeUnavailable) || errors.Is(err, ErrTwoFactorRequired) {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if ClassifyLoginError(err) != LoginVerificationCodeUnavailable || !a.VerificationPending() {
+		t.Fatalf("expected LoginVerificationCodeUnavailable and pending verification; got class=%v pending=%v", ClassifyLoginError(err), a.VerificationPending())
+	}
+	var diagnostic *LoginError
+	if !errors.As(err, &diagnostic) || diagnostic.Stage != "verification_request" || diagnostic.Reason != "verification_code_unavailable" {
+		t.Fatalf("unexpected diagnostic: %v", diagnostic)
+	}
+	if _, err := a.SignIn(context.Background(), "person@example.invalid", "second-password", "123456"); err != nil {
+		t.Fatalf("offline code completion failed: %v", err)
+	}
+	if a.VerificationPending() || !reflect.DeepEqual(flow.calls, []string{"password", "request-code", "verify-code", "native"}) {
+		t.Fatalf("unexpected state/calls: pending=%v calls=%v", a.VerificationPending(), flow.calls)
+	}
+}
+
+func TestAuthenticatorDropsPending2FaOnOtherDeliveryStatusError(t *testing.T) {
+	cause := &configurator.StageError{
+		Stage: "verification_request",
+		Cause: &grandslam.StatusError{HttpStatus: 200, Status: grandslam.Status{Code: -99_999, ServerStatus: 500}},
+	}
+	flow := &fakeLoginFlow{t: t, password: "first-password", needsCode: true, requestErr: cause}
+	a := testAuthenticator(t, flow)
+	_, err := a.SignIn(context.Background(), "person@example.invalid", "first-password", "")
+	if errors.Is(err, ErrTwoFactorRequired) || errors.Is(err, ErrVerificationCodeUnavailable) {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if ClassifyLoginError(err) != LoginResponseUnexpected || a.VerificationPending() {
+		t.Fatalf("expected LoginResponseUnexpected and no pending verification; got class=%v pending=%v", ClassifyLoginError(err), a.VerificationPending())
+	}
+}
+
 func TestAuthenticatorCancellationDoesNotCreateDevice(t *testing.T) {
 	flow := &fakeLoginFlow{t: t}
 	a := testAuthenticator(t, flow)

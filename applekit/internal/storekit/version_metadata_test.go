@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/binary"
 	"net/http"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -92,7 +93,7 @@ func TestVersionInfoReadsOnlyRanges(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if got != (VersionMetadata{Version: "2.4.1", Build: "81", MinimumOs: "16.2", ReleasedAt: "2025-09-15T10:20:00Z"}) {
+			if got.Version != "2.4.1" || got.Build != "81" || got.MinimumOs != "16.2" || got.ReleasedAt != "2025-09-15T10:20:00Z" || len(got.Platforms) != 0 {
 				t.Fatalf("metadata %+v", got)
 			}
 			if transferred.Load() > 210_000 || len(backend.Requests()) > 3 {
@@ -123,5 +124,60 @@ func TestVersionInfoRejectsUnboundedAndWrongRanges(t *testing.T) {
 	cancel()
 	if _, err := readRemoteVersion(ctx, http.DefaultClient, "https://example.test/asset", nil); err == nil {
 		t.Fatal("cancellation ignored")
+	}
+}
+
+func TestVersionInfoExtractsPlatformsAndCompanionWatchApp(t *testing.T) {
+	buildZip := func(entries []struct{ name, body string }) []byte {
+		var b bytes.Buffer
+		z := zip.NewWriter(&b)
+		for _, e := range entries {
+			w, err := z.Create(e.name)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := w.Write([]byte(e.body)); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := z.Close(); err != nil {
+			t.Fatal(err)
+		}
+		return b.Bytes()
+	}
+
+	rawTv := buildZip([]struct{ name, body string }{
+		{"Payload/TV.app/Info.plist", `<plist><dict><key>CFBundleShortVersionString</key><string>3.9</string><key>CFBundleVersion</key><string>12</string><key>MinimumOSVersion</key><string>15.6</string><key>CFBundleSupportedPlatforms</key><array><string>AppleTVOS</string></array><key>UIDeviceFamily</key><array><integer>3</integer></array></dict></plist>`},
+	})
+	tvSteps, err := applebackemu.RangeAsset(fixtureAssetUrl, rawTv, 3)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tvSteps[0].Header.Set("Range", "bytes=-66560")
+	tvSession, _ := downloadBackend(t, applebackemu.InMemory, downloadAccount(), fixtureDispatchUrl, tvSteps...)
+	gotTv, err := readRemoteVersion(context.Background(), tvSession.Client, fixtureAssetUrl, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(gotTv.Platforms, []string{"tvOS"}) {
+		t.Fatalf("tv platforms = %v, want [tvOS]", gotTv.Platforms)
+	}
+
+	rawWatch := buildZip([]struct{ name, body string }{
+		{"Payload/Main.app/Info.plist", `<plist><dict><key>CFBundleShortVersionString</key><string>1.0</string><key>CFBundleVersion</key><string>1</string><key>MinimumOSVersion</key><string>16.0</string><key>CFBundleSupportedPlatforms</key><array><string>iPhoneOS</string></array><key>UIDeviceFamily</key><array><integer>1</integer><integer>2</integer></array></dict></plist>`},
+		{"Payload/Main.app/Watch/Companion.app/Info.plist", `<plist><dict><key>CFBundleIdentifier</key><string>com.example.watch</string></dict></plist>`},
+	})
+	watchSteps, err := applebackemu.RangeAsset(fixtureAssetUrl, rawWatch, 3)
+	if err != nil {
+		t.Fatal(err)
+	}
+	watchSteps[0].Header.Set("Range", "bytes=-66560")
+	watchSession, _ := downloadBackend(t, applebackemu.InMemory, downloadAccount(), fixtureDispatchUrl, watchSteps...)
+	gotWatch, err := readRemoteVersion(context.Background(), watchSession.Client, fixtureAssetUrl, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(gotWatch.Platforms, []string{"iOS", "iPadOS", "watchOS"}) {
+		t.Fatalf("watch companion platforms = %v, want [iOS iPadOS watchOS]", gotWatch.Platforms)
 	}
 }

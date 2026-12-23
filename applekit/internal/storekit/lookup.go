@@ -70,7 +70,7 @@ func lookupBatchApps(ctx context.Context, client *http.Client, country string, i
 		"country": {country},
 		"entity":  {"software"},
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, itunesLookupUrl+"?"+q.Encode(), nil)
+	req, err := http.NewRequestWithContext(httpx.WithOperation(ctx, "itunes_lookup"), http.MethodGet, itunesLookupUrl+"?"+q.Encode(), nil)
 	if err != nil {
 		return nil, err
 	}
@@ -80,7 +80,7 @@ func lookupBatchApps(ctx context.Context, client *http.Client, country string, i
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("itunes lookup HTTP %d", resp.StatusCode)
+		return nil, fmt.Errorf("itunes lookup HTTP %d: %w", resp.StatusCode, &httpx.HttpError{StatusCode: resp.StatusCode})
 	}
 	body, err := httpx.ResponseBodyReader(resp, 8_388_608)
 	if err != nil {

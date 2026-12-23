@@ -87,7 +87,7 @@ func (c *AmdController) HandleAction(ctx context.Context, client *http.Client, m
 			SettingInfo  string `plist:"settingInfo"`
 			TransportKey string `plist:"transportKey"`
 		}
-		if err := postAmd(ctx, client, metadata, c.Bag.AMDFinishURL, map[string]any{
+		if err := postAmd(ctx, client, metadata, "amd_finish", c.Bag.AMDFinishURL, map[string]any{
 			"clientData": base64.StdEncoding.EncodeToString(clientData),
 			"guid":       guid,
 		}, &result); err != nil {
@@ -124,7 +124,7 @@ func (c *AmdController) HandleAction(ctx context.Context, client *http.Client, m
 			return false, errors.New("AMS AMD synchronizer returned invalid data")
 		}
 		var result map[string]any
-		if err := postAmd(ctx, client, metadata, c.Bag.AMDSyncURL, map[string]any{
+		if err := postAmd(ctx, client, metadata, "amd_sync", c.Bag.AMDSyncURL, map[string]any{
 			"clientData": base64.StdEncoding.EncodeToString(clientData),
 			"machineId":  base64.StdEncoding.EncodeToString(machineId),
 		}, &result); err != nil {
@@ -145,7 +145,11 @@ func (c *AmdController) HandleAction(ctx context.Context, client *http.Client, m
 		}
 		return true, nil
 	default:
-		return false, errors.New("AMS returned an unknown AMD action")
+		detail := "amd reason=unknown_action"
+		if tok := httpx.SafeToken(name, 32); tok != "" {
+			detail += " action=" + tok
+		}
+		return false, &httpx.DiagnosticError{Message: "AMS returned an unknown AMD action", Detail: detail}
 	}
 }
 
@@ -171,7 +175,7 @@ func decodeAmdField(name, value string) ([]byte, error) {
 	return decoded, nil
 }
 
-func postAmd(ctx context.Context, client *http.Client, metadata RequestContext, endpoint string, values map[string]any, output any) error {
+func postAmd(ctx context.Context, client *http.Client, metadata RequestContext, op, endpoint string, values map[string]any, output any) error {
 	if !httpx.IsAppleUrl(endpoint) {
 		return errors.New("invalid AMS AMD endpoint")
 	}
@@ -180,7 +184,7 @@ func postAmd(ctx context.Context, client *http.Client, metadata RequestContext, 
 		return fmt.Errorf("encode AMS AMD request: %w", err)
 	}
 	defer clear(body)
-	request, err := http.NewRequestWithContext(httpx.WithProfile(ctx, httpx.NativeAuthentication), http.MethodPost, endpoint, bytes.NewReader(body))
+	request, err := http.NewRequestWithContext(httpx.WithOperation(httpx.WithProfile(ctx, httpx.NativeAuthentication), op), http.MethodPost, endpoint, bytes.NewReader(body))
 	if err != nil {
 		return errors.New("create AMS AMD request")
 	}
@@ -204,7 +208,7 @@ func postAmd(ctx context.Context, client *http.Client, metadata RequestContext, 
 		return &httpx.HttpError{StatusCode: response.StatusCode}
 	}
 	if _, err := plistutil.Unmarshal(raw, output); err != nil {
-		return errors.New("AMS AMD exchange returned an invalid response")
+		return &httpx.DiagnosticError{Message: "AMS AMD exchange returned an invalid response", Detail: fmt.Sprintf("amd reason=invalid_response body=%s bytes=%d", httpx.BodyFormat(raw), len(raw))}
 	}
 	return nil
 }

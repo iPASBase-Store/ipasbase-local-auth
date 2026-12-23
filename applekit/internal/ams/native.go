@@ -69,6 +69,9 @@ type NativeError struct {
 	Status     int
 	Reason     string
 	ResultCode *int64
+	Action     string
+	BodyFormat string
+	BodyBytes  int
 }
 
 func (e *NativeError) Error() string {
@@ -77,6 +80,20 @@ func (e *NativeError) Error() string {
 		message += fmt.Sprintf(" result=%d", *e.ResultCode)
 	}
 	return message
+}
+
+func (e *NativeError) Diagnostic() string {
+	text := fmt.Sprintf("ams_native status=%d reason=%s", e.Status, e.Reason)
+	if e.ResultCode != nil {
+		text += fmt.Sprintf(" result=%d", *e.ResultCode)
+	}
+	if e.Action != "" {
+		text += " action=" + e.Action
+	}
+	if e.BodyFormat != "" {
+		text += fmt.Sprintf(" body=%s bytes=%d", e.BodyFormat, e.BodyBytes)
+	}
+	return text
 }
 
 func AuthenticateNative(ctx context.Context, client *http.Client, endpoint string, signer ActionSigner, credentials NativeCredentials, device NativeDevice, options NativeOptions) (NativeSession, error) {
@@ -104,7 +121,7 @@ func AuthenticateNative(ctx context.Context, client *http.Client, endpoint strin
 		return NativeSession{}, fmt.Errorf("encode AMS native request: %w", err)
 	}
 	defer clear(body)
-	requestContext := httpx.WithProfile(ctx, httpx.NativeAuthentication)
+	requestContext := httpx.WithOperation(httpx.WithProfile(ctx, httpx.NativeAuthentication), "ams_native")
 	nativeClient := httpx.NoRedirect(client)
 	for attempt := 0; attempt < 6; attempt++ {
 		amd, machine := device.Amd, device.AmdMachineId
@@ -186,11 +203,11 @@ func decodeNativeSession(response *http.Response, raw []byte, expectedDsid, init
 	}
 	_, decodeErr := plistutil.Unmarshal(raw, &result)
 	if decodeErr != nil {
-		return NativeSession{}, &NativeError{Status: response.StatusCode, Reason: "invalid_response"}
+		return NativeSession{}, &NativeError{Status: response.StatusCode, Reason: "invalid_response", BodyFormat: httpx.BodyFormat(raw), BodyBytes: len(raw)}
 	}
 	status, ok := plistutil.Int64(result.Status)
 	if !ok {
-		return NativeSession{}, &NativeError{Status: response.StatusCode, Reason: "invalid_response"}
+		return NativeSession{}, &NativeError{Status: response.StatusCode, Reason: "invalid_response", BodyFormat: httpx.BodyFormat(raw), BodyBytes: len(raw)}
 	}
 	storefront := response.Header.Get("X-Set-Apple-Store-Front")
 	action, _ := result.Action.(map[string]any)
@@ -201,7 +218,8 @@ func decodeNativeSession(response *http.Response, raw []byte, expectedDsid, init
 		allowed && result.PasswordToken != "" && result.Dsid == expectedDsid &&
 		storefrontPattern.MatchString(storefront) && storefront[:6] != initialStorefront[:6]
 	if status != 0 && !storefrontReset {
-		return NativeSession{}, &NativeError{Status: response.StatusCode, Reason: "unrecognized_result", ResultCode: &status}
+		kind, _ := action["kind"].(string)
+		return NativeSession{}, &NativeError{Status: response.StatusCode, Reason: "unrecognized_result", ResultCode: &status, Action: httpx.SafeToken(kind, 32)}
 	}
 	if result.PasswordToken == "" || result.Dsid == "" {
 		return NativeSession{}, &NativeError{Status: response.StatusCode, Reason: "missing_session"}

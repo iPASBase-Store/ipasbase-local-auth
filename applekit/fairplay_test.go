@@ -174,3 +174,21 @@ func TestClassifyMachineAuthorizationError(t *testing.T) {
 		t.Fatalf("unexpected error on empty OK plist: %v", err)
 	}
 }
+
+func TestMachineAuthorizationKeybag(t *testing.T) {
+	want := []byte{1, 2, 3, 4}
+	got, err := machineAuthorizationKeybag(map[string]any{"keybag": want, "status": int64(0)})
+	if err != nil || !bytes.Equal(got, want) {
+		t.Fatalf("expected keybag bytes, got (%v, %v)", got, err)
+	}
+	for _, status := range []any{int64(0), uint64(0)} {
+		if _, err := machineAuthorizationKeybag(map[string]any{"status": status}); !errors.Is(err, ErrAccountDrmKeysAbsent) {
+			t.Fatalf("expected ErrAccountDrmKeysAbsent for status %T(%v), got %v", status, status, err)
+		}
+	}
+	for _, fields := range []map[string]any{{"status": int64(1)}, {}} {
+		if _, err := machineAuthorizationKeybag(fields); err == nil || errors.Is(err, ErrAccountDrmKeysAbsent) {
+			t.Fatalf("expected non-absent error for %v, got %v", fields, err)
+		}
+	}
+}

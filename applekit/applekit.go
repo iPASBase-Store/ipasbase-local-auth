@@ -8,8 +8,17 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/hyperion-cs/appleseum/applekit/internal/bundle"
 	"github.com/hyperion-cs/appleseum/applekit/internal/httpx"
 	"github.com/hyperion-cs/appleseum/applekit/internal/storekit"
+)
+
+const (
+	PlatformIos      = bundle.PlatformIos
+	PlatformIpados   = bundle.PlatformIpados
+	PlatformTvos     = bundle.PlatformTvos
+	PlatformWatchos  = bundle.PlatformWatchos
+	PlatformVisionos = bundle.PlatformVisionos
 )
 
 const (

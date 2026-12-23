@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"regexp"
-	"strconv"
 	"strings"
 )
 
@@ -12,17 +11,19 @@ type Platform struct {
 	Model   string
 	Version string
 	Build   string
+	Darwin  string `json:",omitempty"`
 }
 
 var platformTokens = []*regexp.Regexp{
 	regexp.MustCompile(`^[A-Za-z][A-Za-z0-9]*[0-9]+,[0-9]+$`),
 	regexp.MustCompile(`^[0-9]{1,2}\.[0-9]{1,2}(\.[0-9]{1,2})?$`),
 	regexp.MustCompile(`^[0-9]{2}[A-Z][0-9]{1,5}[a-z]?$`),
+	regexp.MustCompile(`^[0-9]{1,2}\.[0-9]{1,2}\.[0-9]{1,2}$`),
 }
 
 func (p Platform) Validate() error {
 	p = p.Defaults()
-	for i, value := range []string{p.Model, p.Version, p.Build} {
+	for i, value := range []string{p.Model, p.Version, p.Build, p.Darwin} {
 		if len(value) > 64 || !platformTokens[i].MatchString(value) {
 			return errors.New("invalid client platform")
 		}
@@ -40,15 +41,14 @@ func (p Platform) Defaults() Platform {
 	if p.Build == "" {
 		p.Build = DefMacOsBuild
 	}
+	if p.Darwin == "" {
+		p.Darwin = defDarwinVersion
+	}
 	return p
 }
 
 func (p Platform) DarwinVersion() string {
-	p = p.Defaults()
-	if len(p.Build) >= 3 && p.Build[0] >= '0' && p.Build[0] <= '9' && p.Build[1] >= '0' && p.Build[1] <= '9' && p.Build[2] >= 'A' && p.Build[2] <= 'Z' {
-		return p.Build[:2] + "." + strconv.Itoa(int(p.Build[2]-'A')) + ".0"
-	}
-	return defDarwinVersion
+	return p.Defaults().Darwin
 }
 
 func (p Platform) UserAgent(profile Profile) string {

@@ -122,4 +122,32 @@ func TestLoginRejectionsDistinguishPasswordCodeDeviceAndUnknown(t *testing.T) {
 			t.Fatal("wrong password rejection classification")
 		}
 	}
+	for _, tc := range []struct {
+		stage        string
+		code         int64
+		serverStatus int64
+		challenge    bool
+		want         string
+		wantMessage  string
+		wantFailure  string
+	}{
+		{"grandslam", -29_004, 433, false, "device_rejected", "hsc_433", "-29004"},
+		{"grandslam", -29_004, 0, false, "device_rejected", "hsc_0", "-29004"},
+		{"grandslam", -99_999, 433, false, "device_rejected", "hsc_433", "-99999"},
+		{"grandslam", -22_406, 433, false, "device_rejected", "hsc_433", "-22406"},
+		{"grandslam", -29_004, 434, true, "device_verification_required", "hsc_434", "-29004"},
+		{"verification", -29_004, 433, false, "unrecognized_result", "hsc_433", "-29004"},
+	} {
+		status := &grandslam.StatusError{HttpStatus: 200, Status: grandslam.Status{Code: tc.code, ServerStatus: tc.serverStatus, Message: "private-server-text"}}
+		if tc.challenge {
+			status.DeviceData = "private-sim"
+		}
+		got := NewLoginError(tc.stage, status)
+		if got.Reason != tc.want || got.Message != tc.wantMessage || got.Failure != tc.wantFailure || strings.Contains(got.Error(), "private-") {
+			t.Fatalf("stage %s ec %d hsc %d = %+v, want reason=%s msg=%s failure=%s", tc.stage, tc.code, tc.serverStatus, got, tc.want, tc.wantMessage, tc.wantFailure)
+		}
+		if tc.serverStatus == 433 && (errors.Is(status, grandslam.ErrPasswordRejected) || errors.Is(status, grandslam.ErrCredentialsRejected)) {
+			t.Fatalf("hsc=433 ec=%d matched credentials rejection", tc.code)
+		}
+	}
 }

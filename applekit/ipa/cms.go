@@ -29,8 +29,10 @@ var (
 	oidSigningTime       = asn1.ObjectIdentifier{1, 2, 840, 113_549, 1, 9, 5}
 	oidAppleCdHashes     = asn1.ObjectIdentifier{1, 2, 840, 113_635, 100, 9, 1}
 	oidAppleCdHashes2    = asn1.ObjectIdentifier{1, 2, 840, 113_635, 100, 9, 2}
-	oidAppleAppStoreCert = asn1.ObjectIdentifier{1, 2, 840, 113_635, 100, 6, 1, 3}
-	oidAppleMacStoreCert = asn1.ObjectIdentifier{1, 2, 840, 113_635, 100, 6, 1, 9}
+	oidAppleAppStoreCert  = asn1.ObjectIdentifier{1, 2, 840, 113_635, 100, 6, 1, 3}
+	oidAppleMacStoreCert  = asn1.ObjectIdentifier{1, 2, 840, 113_635, 100, 6, 1, 9}
+	oidAppleTvosStoreCert = asn1.ObjectIdentifier{1, 2, 840, 113_635, 100, 6, 1, 24}
+	oidAppleXrosStoreCert = asn1.ObjectIdentifier{1, 2, 840, 113_635, 100, 6, 1, 36}
 
 	oidSha1   = asn1.ObjectIdentifier{1, 3, 14, 3, 2, 26}
 	oidSha256 = asn1.ObjectIdentifier{2, 16, 840, 1, 101, 3, 4, 2, 1}
@@ -743,12 +745,21 @@ func isAppStoreLeaf(leaf *x509.Certificate) bool {
 		return false
 	}
 	for _, ext := range leaf.Extensions {
-		if ext.Id.Equal(oidAppleAppStoreCert) || ext.Id.Equal(oidAppleMacStoreCert) {
+		if ext.Id.Equal(oidAppleAppStoreCert) ||
+			ext.Id.Equal(oidAppleMacStoreCert) ||
+			ext.Id.Equal(oidAppleTvosStoreCert) ||
+			ext.Id.Equal(oidAppleXrosStoreCert) {
 			return true
 		}
 	}
-	return leaf.Subject.CommonName == "Apple iPhone OS Application Signing" ||
-		leaf.Subject.CommonName == "Apple Mac OS Application Signing"
+	switch leaf.Subject.CommonName {
+	case "Apple iPhone OS Application Signing",
+		"Apple Mac OS Application Signing",
+		"Apple TVOS Application Signing",
+		"Apple XROS Application Signing":
+		return true
+	}
+	return false
 }
 
 func certDisplayName(name pkix.Name) string {

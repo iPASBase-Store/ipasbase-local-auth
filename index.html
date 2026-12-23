@@ -31,6 +31,16 @@
       <h2 id="security-note-title">Безопасность аккаунта</h2>
       <p>После входа вы можете сменить пароль Apple ID в целях безопасности.</p>
     </aside>
+    {{if .DeviceToken}}
+    <h2>Устройство создано</h2>
+    <p><code>{{.DeviceModel}}, macOS {{.DeviceOs}}, {{.DeviceId}}</code></p>
+    <form method="post" action="/device.json" class="stack">
+      <input type="hidden" name="csrf" value="{{.CSRF}}">
+      <input type="hidden" name="device" value="{{.DeviceToken}}">
+      <button type="submit">Скачать JSON устройства</button>
+    </form>
+    <p class="hint">Профиль устройства нужен для импорта устройства в iPASBase Store. JSON содержит идентификаторы и данные регистрации Apple — храните файл как секрет. Он доступен до следующего входа.</p>
+    {{end}}
     {{if .KeyToken}}
     <p>Получено {{.KeyCount}} FairPlay-ключей аккаунта
        <code>DSID {{.Dsid}} (0x{{.UserHex}})</code>.</p>
@@ -39,8 +49,8 @@
       <input type="hidden" name="key" value="{{.KeyToken}}">
       <button type="submit">Скачать JSON</button>
     </form>
-    <p class="hint">Файл подходит для входа в iPASBase Store: «Войти» → «У меня есть DRM-ключ» →
-       выбрать файл или вставить его содержимое. Скачивать можно до следующего входа на этом сервере.</p>
+    <p class="hint">DRM-файл нужен для входа в iPASBase Store: «Войти» → «У меня есть DRM-ключ» →
+       выбрать файл или вставить его содержимое. Вместе с ним скачайте JSON устройства для импорта профиля в Store. Файлы доступны до следующего входа.</p>
     {{else}}
     <p>{{.KeysMessage}}</p>
     {{end}}
@@ -55,6 +65,19 @@
          подтверждения для проверки входа через Apple, без записи на диск.</p>
       <p>Перед вводом данных проверьте, что в адресной строке браузера указан <code>127.0.0.1</code>.</p>
     </aside>
+    <p>Подготовлено устройство: <code>{{.DeviceModel}}, macOS {{.DeviceOs}} ({{.DeviceId}})</code>.</p>
+    {{if .DeviceMessage}}<p role="status">{{.DeviceMessage}}</p>{{end}}
+    <form method="post" action="/device">
+      <input type="hidden" name="csrf" value="{{.CSRF}}">
+      <label>Профиль устройства
+        <select name="profile">
+          {{range .DeviceOptions}}
+          <option value="{{.Value}}" {{if eq .Value $.DeviceProfileValue}}selected{{end}}>{{.Label}}</option>
+          {{end}}
+        </select>
+      </label>
+      <button type="submit">Применить устройство</button>
+    </form>
     {{end}}
     {{if .Message}}<p role="status">{{.Message}}</p>{{end}}
     {{if .Diagnostic}}
