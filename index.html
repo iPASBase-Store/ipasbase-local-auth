@@ -2,111 +2,262 @@
 <html lang="ru">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="color-scheme" content="light">
   <title>Вход в Apple ID · iPASBase</title>
   <style>
-    :root { color-scheme: light dark; font: 16px/1.5 system-ui, sans-serif; }
-    body { margin: 0; min-height: 100dvh; display: grid; place-items: center; }
-    main { box-sizing: border-box; width: min(100% - 2rem, 27rem); padding: 1.75rem;
-           border: 1px solid GrayText; border-radius: 1rem; }
-    h1 { font-size: 1.5rem; margin: 0 0 1rem; }
-    form, label { display: grid; gap: .45rem; }
-    form { gap: 1rem; }
-    input, button { font: inherit; padding: .65rem .8rem; border-radius: .5rem; }
-    button { cursor: pointer; }
-    .stack { display: grid; gap: 1rem; justify-items: start; }
-    .hint { font-size: .85rem; color: GrayText; margin: 0; }
-    .security-note { padding: .8rem 1rem; border: 1px solid GrayText; border-radius: .5rem; }
-    .security-note h2 { font-size: 1rem; margin: 0 0 .25rem; }
-    .security-note p { margin: 0; }
-    .security-note p + p { margin-top: .5rem; }
-    code { overflow-wrap: anywhere; }
+    :root {
+      color-scheme: light;
+      font: 16px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      color: #17233b;
+      background: #f2f6fb;
+      font-synthesis: none;
+      text-rendering: optimizeLegibility;
+      --ink: #17233b;
+      --muted: #64728a;
+      --line: #e1e8f1;
+      --blue: #265ee8;
+      --blue-dark: #1747bf;
+      --blue-soft: #edf3ff;
+      --green: #157b55;
+      --green-soft: #e8f7ef;
+      --surface: #fff;
+      --shadow: 0 24px 70px rgb(34 57 94 / 11%), 0 3px 12px rgb(34 57 94 / 5%);
+    }
+    * { box-sizing: border-box; }
+    body {
+      min-height: 100dvh;
+      margin: 0;
+      padding: max(22px, env(safe-area-inset-top)) 16px max(24px, env(safe-area-inset-bottom));
+      display: grid;
+      place-items: center;
+      background:
+        radial-gradient(ellipse at 9% 4%, rgb(183 210 255 / 54%), transparent 32rem),
+        radial-gradient(ellipse at 93% 92%, rgb(206 235 231 / 52%), transparent 30rem),
+        #f2f6fb;
+    }
+    .shell { width: min(100%, 520px); }
+    .topbar { display: flex; align-items: center; justify-content: space-between; margin: 0 3px 16px; }
+    .brand { display: inline-flex; align-items: center; gap: 10px; color: var(--ink); text-decoration: none; }
+    .brandmark {
+      width: 38px; height: 38px; display: grid; place-items: center; border-radius: 12px;
+      color: #fff; background: linear-gradient(145deg, #3478ff, #174bc7);
+      box-shadow: 0 5px 12px rgb(38 94 232 / 25%); font-size: 19px; font-weight: 750; letter-spacing: -.08em;
+    }
+    .brandname { display: block; font-size: 15px; line-height: 1.15; font-weight: 750; letter-spacing: -.02em; }
+    .brandcaption { display: block; margin-top: 3px; color: #7a879b; font-size: 9px; font-weight: 750; letter-spacing: .14em; }
+    .local-pill { display: inline-flex; align-items: center; gap: 7px; color: #58708c; font-size: 12px; font-weight: 650; }
+    .local-pill::before { width: 7px; height: 7px; border-radius: 50%; background: #26a56b; content: ""; box-shadow: 0 0 0 3px #dff4e9; }
+    .panel { overflow: hidden; border: 1px solid rgb(222 230 240 / 90%); border-radius: 22px; background: var(--surface); box-shadow: var(--shadow); }
+    .panel-inner { padding: clamp(22px, 6vw, 34px); }
+    .eyebrow { margin: 0 0 7px; color: var(--blue); font-size: 11px; font-weight: 800; letter-spacing: .12em; text-transform: uppercase; }
+    h1 { margin: 0; color: var(--ink); font-size: clamp(26px, 7vw, 34px); line-height: 1.12; letter-spacing: -.045em; }
+    h2 { margin: 0; font-size: 16px; line-height: 1.3; letter-spacing: -.015em; }
+    p { margin: 0; }
+    .intro { margin-top: 10px; color: var(--muted); font-size: 14px; }
+    .steps { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin: 23px 0 24px; }
+    .step { display: flex; align-items: center; gap: 9px; min-height: 42px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 12px; color: #8792a4; background: #fbfcfe; font-size: 11px; font-weight: 700; }
+    .step-number { width: 22px; height: 22px; display: grid; flex: 0 0 22px; place-items: center; border-radius: 50%; background: #edf0f5; color: #737f92; font-size: 11px; }
+    .step.active { border-color: #cbd9ff; color: var(--blue-dark); background: var(--blue-soft); }
+    .step.active .step-number { color: white; background: var(--blue); }
+    .step.done { border-color: #c8ead7; color: var(--green); background: var(--green-soft); }
+    .step.done .step-number { color: #fff; background: var(--green); }
+    .device-card, .info-card, .download-card { border: 1px solid var(--line); border-radius: 16px; background: #fff; }
+    .device-card { padding: 17px; background: linear-gradient(130deg, #f8faff, #f4f8ff); border-color: #dce7fb; }
+    .card-heading { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
+    .device-title { display: flex; align-items: center; gap: 10px; }
+    .device-icon { width: 36px; height: 36px; display: grid; flex: 0 0 36px; place-items: center; border-radius: 11px; color: var(--blue); background: #e5eeff; font-size: 18px; }
+    .device-subtitle { margin-top: 3px; color: var(--muted); font-size: 12px; }
+    .device-id { display: block; margin-top: 12px; overflow-wrap: anywhere; color: #687895; font: 11px/1.4 ui-monospace, SFMono-Regular, Menlo, monospace; }
+    .device-form { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: end; gap: 10px; margin-top: 16px; }
+    label { display: grid; gap: 6px; color: #45536b; font-size: 12px; font-weight: 700; }
+    input, select, button { width: 100%; min-height: 46px; border-radius: 11px; font: inherit; }
+    input, select { border: 1px solid #d8e0eb; padding: 0 12px; color: var(--ink); background: #fff; }
+    input::placeholder { color: #9aa5b5; }
+    input:focus-visible, select:focus-visible, button:focus-visible, a:focus-visible { outline: 3px solid rgb(38 94 232 / 30%); outline-offset: 2px; }
+    button { border: 0; padding: 0 17px; color: #fff; background: var(--blue); cursor: pointer; font-size: 13px; font-weight: 750; transition: background .15s ease, transform .15s ease; }
+    button:hover { background: var(--blue-dark); }
+    button:active { transform: translateY(1px); }
+    .device-form button { min-height: 43px; white-space: nowrap; }
+    .device-tip { margin-top: 10px; color: #6f7d93; font-size: 11px; }
+    .section-heading { margin: 23px 0 13px; }
+    .login-form { display: grid; gap: 15px; }
+    .login-form button { margin-top: 2px; min-height: 49px; }
+    .message { margin: 17px 0 0; padding: 11px 13px; border: 1px solid #f1d7a4; border-radius: 11px; color: #76530e; background: #fff8e9; font-size: 13px; }
+    .diagnostic { margin-top: 12px; color: #68758a; font-size: 12px; }
+    .diagnostic summary { cursor: pointer; font-weight: 650; }
+    .diagnostic code { display: block; margin-top: 8px; overflow-wrap: anywhere; }
+    .fine-print { margin-top: 17px; color: #7c8798; font-size: 11px; line-height: 1.5; }
+    .success-mark { width: 50px; height: 50px; display: grid; place-items: center; margin-bottom: 17px; border-radius: 16px; color: var(--green); background: var(--green-soft); font-size: 25px; font-weight: 800; }
+    .success-mark::before { content: "✓"; }
+    .success-panel .intro { margin-bottom: 22px; }
+    .download-list { display: grid; gap: 11px; margin-top: 17px; }
+    .download-card { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 14px; padding: 15px; }
+    .download-heading { display: flex; align-items: center; gap: 10px; }
+    .file-number { width: 29px; height: 29px; display: grid; flex: 0 0 29px; place-items: center; border-radius: 9px; color: #48658f; background: #eef3fb; font-size: 11px; font-weight: 800; }
+    .file-name { margin-top: 4px; color: var(--muted); font-size: 11px; overflow-wrap: anywhere; }
+    .download-card form { margin: 0; }
+    .download-card button { min-height: 42px; padding: 0 13px; }
+    .store-hint { margin-top: 15px; padding: 13px 14px; border-radius: 12px; color: #52647e; background: #f4f7fb; font-size: 12px; }
+    .store-hint strong { color: var(--ink); }
+    .error-copy { margin-top: 16px; padding: 14px; border-radius: 12px; color: #725c2f; background: #fff8e9; font-size: 13px; }
+    .restart { display: inline-block; margin-top: 20px; color: var(--blue-dark); font-size: 13px; font-weight: 700; text-decoration: none; }
+    .restart:hover { text-decoration: underline; }
+    .footer { margin: 15px 4px 0; color: #8490a2; text-align: center; font-size: 11px; }
+    @media (max-width: 430px) {
+      body { padding-right: 11px; padding-left: 11px; }
+      .panel { border-radius: 18px; }
+      .device-form { grid-template-columns: 1fr; }
+      .device-form button { width: 100%; }
+      .download-card { grid-template-columns: 1fr; }
+      .download-card button { width: 100%; }
+    }
+    @media (prefers-reduced-motion: reduce) { *, *::before, *::after { scroll-behavior: auto !important; transition-duration: .01ms !important; } }
   </style>
 </head>
 <body>
-  <main>
-    {{if .OK}}
-    <h1>Вход подтверждён</h1>
-    <aside class="security-note" aria-labelledby="security-note-title">
-      <h2 id="security-note-title">Безопасность аккаунта</h2>
-      <p>После входа вы можете сменить пароль Apple ID в целях безопасности.</p>
-    </aside>
-    {{if .DeviceToken}}
-    <h2>Устройство создано</h2>
-    <p><code>{{.DeviceModel}}, macOS {{.DeviceOs}}, {{.DeviceId}}</code></p>
-    <form method="post" action="/device.json" class="stack">
-      <input type="hidden" name="csrf" value="{{.CSRF}}">
-      <input type="hidden" name="device" value="{{.DeviceToken}}">
-      <button type="submit">Скачать JSON устройства</button>
-    </form>
-    <p class="hint">Профиль устройства нужен для импорта устройства в iPASBase Store. JSON содержит идентификаторы и данные регистрации Apple — храните файл как секрет. Он доступен до следующего входа.</p>
-    {{end}}
-    {{if .KeyToken}}
-    <p>Получено {{.KeyCount}} FairPlay-ключей аккаунта
-       <code>DSID {{.Dsid}} (0x{{.UserHex}})</code>.</p>
-    <form method="post" action="/key.json" class="stack">
-      <input type="hidden" name="csrf" value="{{.CSRF}}">
-      <input type="hidden" name="key" value="{{.KeyToken}}">
-      <button type="submit">Скачать JSON</button>
-    </form>
-    <p class="hint">DRM-файл нужен для входа в iPASBase Store: «Войти» → «У меня есть DRM-ключ» →
-       выбрать файл или вставить его содержимое. Вместе с ним скачайте JSON устройства для импорта профиля в Store. Файлы доступны до следующего входа.</p>
-    {{else}}
-    <p>{{.KeysMessage}}</p>
-    {{end}}
-    <p><a href="/">Войти снова</a></p>
-    {{else}}
-    <h1>{{if .Verification}}Подтверждение входа{{else}}Вход в Apple ID{{end}}</h1>
-    {{if not .Verification}}
-    <aside class="security-note" aria-labelledby="login-info-title">
-      <h2 id="login-info-title">Зачем нужен этот сервис</h2>
-      <p>Подтвердите свой Apple ID на этом устройстве, чтобы войти в iPASBase Store без ввода пароля в магазине.</p>
-      <p>Страница доступна только на устройстве, где запущен сервис. Приложение использует пароль и код
-         подтверждения для проверки входа через Apple, без записи на диск.</p>
-      <p>Перед вводом данных проверьте, что в адресной строке браузера указан <code>127.0.0.1</code>.</p>
-    </aside>
-    <p>Подготовлено устройство: <code>{{.DeviceModel}}, macOS {{.DeviceOs}} ({{.DeviceId}})</code>.</p>
-    {{if .DeviceMessage}}<p role="status">{{.DeviceMessage}}</p>{{end}}
-    <form method="post" action="/device">
-      <input type="hidden" name="csrf" value="{{.CSRF}}">
-      <label>Профиль устройства
-        <select name="profile">
-          {{range .DeviceOptions}}
-          <option value="{{.Value}}" {{if eq .Value $.DeviceProfileValue}}selected{{end}}>{{.Label}}</option>
+  <div class="shell">
+    <header class="topbar">
+      <a class="brand" href="/" aria-label="iPASBase local-auth">
+        <span class="brandmark" aria-hidden="true">i</span>
+        <span><span class="brandname">iPASBase</span><span class="brandcaption">LOCAL AUTH</span></span>
+      </a>
+      <span class="local-pill">Локально на устройстве</span>
+    </header>
+
+    <main class="panel {{if .OK}}success-panel{{end}}">
+      <div class="panel-inner">
+        {{if .OK}}
+        <div class="success-mark" aria-hidden="true"></div>
+        <p class="eyebrow">Авторизация завершена</p>
+        <h1>Вход подтверждён</h1>
+        <p class="intro">Скачайте оба файла для iPASBase Store. Они выполняют разные задачи.</p>
+
+        {{if .DeviceToken}}
+        <section class="device-card" aria-labelledby="device-ready-title">
+          <div class="card-heading">
+            <div class="device-title">
+              <span class="device-icon" aria-hidden="true">▣</span>
+              <div>
+                <h2 id="device-ready-title">Профиль устройства</h2>
+                <p class="device-subtitle">{{.DeviceModel}} · macOS {{.DeviceOs}}</p>
+              </div>
+            </div>
+          </div>
+          <code class="device-id">{{.DeviceId}}</code>
+          <p class="device-tip">JSON содержит данные регистрации Apple. Храните его как секрет.</p>
+        </section>
+        <div class="download-list">
+          <section class="download-card">
+            <div>
+              <div class="download-heading"><span class="file-number">01</span><h2>Устройство</h2></div>
+              <p class="file-name">Импортируйте профиль устройства в Store</p>
+            </div>
+            <form method="post" action="/device.json">
+              <input type="hidden" name="csrf" value="{{.CSRF}}">
+              <input type="hidden" name="device" value="{{.DeviceToken}}">
+              <button type="submit">Скачать JSON</button>
+            </form>
+          </section>
+        </div>
+        {{end}}
+
+        {{if .KeyToken}}
+        <div class="download-list">
+          <section class="download-card">
+            <div>
+              <div class="download-heading"><span class="file-number">02</span><h2>FairPlay-ключи</h2></div>
+              <p class="file-name">DSID {{.Dsid}} · {{.KeyCount}} ключей</p>
+            </div>
+            <form method="post" action="/key.json">
+              <input type="hidden" name="csrf" value="{{.CSRF}}">
+              <input type="hidden" name="key" value="{{.KeyToken}}">
+              <button type="submit">Скачать JSON</button>
+            </form>
+          </section>
+        </div>
+        <div class="store-hint"><strong>Дальше:</strong> в iPASBase Store импортируйте профиль устройства и войдите через «У меня есть DRM-ключ», используя FairPlay JSON.</div>
+        {{else}}
+        <div class="error-copy">{{.KeysMessage}} Сервис авторизовал Apple ID, но FairPlay JSON не готов. Проверьте сообщение в терминале и повторите вход.</div>
+        {{end}}
+        <a class="restart" href="/">Вернуться ко входу</a>
+        {{else}}
+        {{if .Verification}}
+        <p class="eyebrow">Шаг 2 из 2 · подтверждение Apple</p>
+        <h1>Подтвердите вход</h1>
+        <p class="intro">Введите шестизначный код с доверенного устройства.</p>
+        <div class="steps" aria-label="Этапы входа">
+          <div class="step done"><span class="step-number">✓</span>Устройство</div>
+          <div class="step active"><span class="step-number">2</span>Apple ID</div>
+        </div>
+        <div class="device-card">
+          <div class="device-title"><span class="device-icon" aria-hidden="true">▣</span><div><h2>{{.DeviceModel}}</h2><p class="device-subtitle">macOS {{.DeviceOs}}</p></div></div>
+          <code class="device-id">{{.DeviceId}}</code>
+        </div>
+        {{else}}
+        <p class="eyebrow">Шаг 1 из 2 · устройство</p>
+        <h1>Подготовьте вход</h1>
+        <p class="intro">Выберите профиль устройства, затем подтвердите Apple ID.</p>
+        <div class="steps" aria-label="Этапы входа">
+          <div class="step active"><span class="step-number">1</span>Устройство</div>
+          <div class="step"><span class="step-number">2</span>Apple ID</div>
+        </div>
+        <section class="device-card" aria-labelledby="device-title">
+          <div class="card-heading">
+            <div class="device-title">
+              <span class="device-icon" aria-hidden="true">▣</span>
+              <div><h2 id="device-title">Профиль устройства</h2><p class="device-subtitle">{{.DeviceModel}} · macOS {{.DeviceOs}}</p></div>
+            </div>
+          </div>
+          <code class="device-id">{{.DeviceId}}</code>
+          {{if .DeviceMessage}}<p class="device-tip" role="status">{{.DeviceMessage}}</p>{{else}}<p class="device-tip">Если меняете модель, Apple увидит это как новое устройство.</p>{{end}}
+          <form method="post" action="/device" class="device-form">
+            <input type="hidden" name="csrf" value="{{.CSRF}}">
+            <label>Модель и версия
+              <select name="profile">
+                {{range .DeviceOptions}}
+                <option value="{{.Value}}" {{if eq .Value $.DeviceProfileValue}}selected{{end}}>{{.Label}}</option>
+                {{end}}
+              </select>
+            </label>
+            <button type="submit">Применить</button>
+          </form>
+        </section>
+        {{end}}
+
+        {{if .Message}}<p class="message" role="status">{{.Message}}</p>{{end}}
+        {{if .Diagnostic}}
+        <details class="diagnostic">
+          <summary>Технические сведения</summary>
+          <code>{{.Diagnostic}}</code>
+        </details>
+        {{end}}
+
+        <h2 class="section-heading">{{if .Verification}}Данные Apple ID{{else}}Войдите в Apple ID{{end}}</h2>
+        <form method="post" action="/" class="login-form">
+          <input type="hidden" name="csrf" value="{{.CSRF}}">
+          {{if .Verification}}<input type="hidden" name="step" value="verify">{{end}}
+          <label>Apple ID
+            <input required name="email" type="email" maxlength="320" value="{{.Email}}"
+                   autocomplete="username" autocapitalize="none" spellcheck="false"
+                   placeholder="name@example.com" {{if .Verification}}readonly{{end}}>
+          </label>
+          <label>{{if .Verification}}Пароль ещё раз{{else}}Пароль Apple ID{{end}}
+            <input required name="password" type="password" autocomplete="current-password" placeholder="Введите пароль">
+          </label>
+          {{if .Verification}}
+          <label>Шестизначный код
+            <input required name="code" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" autocomplete="one-time-code" placeholder="000000">
+          </label>
           {{end}}
-        </select>
-      </label>
-      <button type="submit">Применить устройство</button>
-    </form>
-    {{end}}
-    {{if .Message}}<p role="status">{{.Message}}</p>{{end}}
-    {{if .Diagnostic}}
-    <details>
-      <summary>Технические сведения</summary>
-      <p><code>{{.Diagnostic}}</code></p>
-    </details>
-    {{end}}
-    <form method="post" action="/">
-      <input type="hidden" name="csrf" value="{{.CSRF}}">
-      {{if .Verification}}<input type="hidden" name="step" value="verify">{{end}}
-      <label>Apple ID
-        <input required name="email" type="email" maxlength="320" value="{{.Email}}"
-               autocomplete="username" autocapitalize="none" spellcheck="false"
-               {{if .Verification}}readonly{{end}}>
-      </label>
-      <label>{{if .Verification}}Введите пароль ещё раз{{else}}Пароль{{end}}
-        <input required name="password" type="password" autocomplete="current-password">
-      </label>
-      {{if .Verification}}
-      <label>Код подтверждения
-        <input required name="code" inputmode="numeric" pattern="[0-9]{6}" maxlength="6"
-               autocomplete="one-time-code">
-      </label>
-      {{end}}
-      <button type="submit">{{if .Verification}}Подтвердить{{else}}Войти{{end}}</button>
-      {{if .Verification}}<a href="/">Начать заново</a>{{end}}
-    </form>
-    {{end}}
-  </main>
+          <button type="submit">{{if .Verification}}Подтвердить вход{{else}}Продолжить с Apple ID{{end}}</button>
+        </form>
+        {{if .Verification}}<p class="fine-print">Не вводите Apple ID на страницах магазина. Эта форма работает локально на вашем устройстве.</p>{{else}}<p class="fine-print">Данные используются только для входа через Apple и не сохраняются на диск.</p>{{end}}
+        {{if .Verification}}<a class="restart" href="/">Начать вход заново</a>{{end}}
+        {{end}}
+      </div>
+    </main>
+    <p class="footer">Ваше устройство · локальная авторизация iPASBase</p>
+  </div>
 </body>
 </html>
